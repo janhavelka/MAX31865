@@ -17,10 +17,10 @@ The application adapter must provide:
 - optional active-low DRDY read, declared consistently in capabilities;
 - optional paired finite bus lock/unlock callbacks.
 
-Because the core controls CS separately from the transfer callback, configure
-the IDF SPI device with automatic CS disabled (for example, no `spics_io_num`)
-and drive the reviewed CS GPIO only through `setChipSelect`. Do not combine
-automatic SPI-master CS with the core's manual CS edges.
+Set `spi_device_interface_config_t::spics_io_num` to `-1` before calling
+`spi_bus_add_device`. Omitting this field from a zero-initialized configuration
+selects GPIO0 for hardware CS. Drive the application's CS GPIO only through
+`setChipSelect` so the core controls each edge.
 
 The framework-neutral callback table carries no inspectable SPI-mode or clock
 metadata. The application adapter must therefore enforce CPHA=1, MSB-first

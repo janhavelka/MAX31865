@@ -102,9 +102,9 @@ tasks are NOT IMPLEMENTED; R2 remains separate hardware qualification.
 2026-12-01 audit of Prompt 01 started at fetched `main`
 `386c287ed3b30c14b975a03aa9e9805764bb70ae`. ESP-IDF 6.0.1 waits for a
 configuration acknowledgement on ESP32-S3 before the SPI frame starts.
-The wait has no deadline. Finite result waits also leave outstanding
-transaction state. This triggers Prompt 01's stop condition and blocks
-Prompt 02. Reopening R1 requires evidence of a finite operation that returns
+The wait has no deadline. If a queued-result wait expires, the transaction
+can still be in flight. Prompt 01's stop condition therefore blocks Prompt 02.
+Reopening R1 requires evidence of a finite operation that returns
 with CS and buffers safe for caller cleanup. [SDK source and call sequence](ESP_IDF.md#esp-idf-601-polling-audit)
 
 The following upstream checkouts were read as design references. These
@@ -118,9 +118,10 @@ choices describe the proposed integration.
 | `../OPT4001/examples/esp_idf/basic/{CMakeLists.txt,main/CMakeLists.txt,sdkconfig.defaults}` | `f17d4944640145773d3331e155a5bc728fcc4c66` | Adopt the minimal project and 1 kHz tick. Omit the root extra-component path. |
 | `../ADS1261/docs/prompts/01_NATIVE_ADAPTER.md` and `../ADS1261/src/platform/arduino/ADS1261ArduinoBackend.cpp` | `7065435b74f065af662df0529d9b8b33d369d271` | Retain the callback-budget rule and eight-attempt sleep design. The S3 source contradicts the proposed polling bound. |
 
-**Local verification, 2026-12-01.** The source audit used upstream tags in a
-temporary Git repository because the prescribed `C:\esp` installation was
-absent. The production sources were identical to the fetched base above.
+**Local verification, 2026-12-01.** The initial audit used upstream Git tags.
+The follow-up review of `08a05de` reproduced all four register-probe cases
+using the installed `C:\esp\v6.0.1\esp-idf` checkout at `8c19b156`.
+The production sources were identical to the fetched base above.
 
 | Check | Result |
 | --- | --- |
