@@ -63,7 +63,7 @@ explicitly labelled historical.
 | Native component packaging | `CMakeLists.txt:1` registers only the core and protocol sources as C++17; `idf_component.yml:6` declares S2/S3 and SDK minimum; `tools/component_contract.py` and `check_framework_boundaries.py` enforce scope. | Present as static component integration. This is not a claim of a real native IDF build or board validation. |
 | Clean installed consumer | `tools/package_manifest.txt` records exact payload; `tools/check_packaged_consumer.py` validates archive and installed native/Arduino consumers. | Stronger current packaging validation, but it does not build an IDF application. |
 | Bounded transport and status propagation | `src/MAX31865.cpp:1040`, `:1097`, and `:1133` explicitly frame CS/transfer/cleanup and pass remaining operation budget. `test/transport_deadline_tests.cpp` and `tools/check_transport_contract.py` exercise behavior. | Current contract supersedes the old transfer-owned-CS design. |
-| Native ESP-IDF backend/application | `docs/ESP_IDF.md:3`, `docs/KNOWN_LIMITATIONS.md`, and AGENTS expressly exclude a bundled backend/example. The framework guard rejects `examples/esp_idf` and native platform sources under the current policy. | Absent intentionally; conditional scope expansion R1, not a missing core bug fix. |
+| Native ESP-IDF backend/application | `docs/ESP_IDF.md:3`, `docs/KNOWN_LIMITATIONS.md`, and AGENTS describe the shipped callback-only component. The framework guard rejects `examples/esp_idf` and native platform sources. | R1 NOT IMPLEMENTED. The 2026-12-01 SDK audit triggered Prompt 01's stop condition. |
 | Portable Windows PlatformIO entry point | `git diff origin/feature/idf-port main -- scripts/pio.cmd` is empty. | Already equivalent. |
 
 The old adapter is not a ready-made implementation for R1:
@@ -96,12 +96,42 @@ The [implementation prompt set](prompts/README.md) turns R1's deliberate
 native-integration scope expansion into two ordered software tasks. These
 tasks are NOT IMPLEMENTED; R2 remains separate hardware qualification.
 
-### R1 - Conditional: a maintained native ESP-IDF integration
+### R1 - Maintained native ESP-IDF integration
 
-Owner: consuming firmware and library maintainer. Priority is medium only if
-a product needs a repository-maintained adapter; otherwise retain callback-only
-scope and retire the historical branch. Main currently states this boundary
-accurately, so there is no hidden promise to ship that adapter.
+**NOT IMPLEMENTED.** The owner elected the example on 2026-11-16. The
+2026-12-01 audit of Prompt 01 started at fetched `main`
+`386c287ed3b30c14b975a03aa9e9805764bb70ae`. ESP-IDF 6.0.1 waits for a
+configuration acknowledgement on ESP32-S3 before the SPI frame starts.
+The wait has no deadline. Finite result waits also leave outstanding
+transaction state. This triggers Prompt 01's stop condition and blocks
+Prompt 02. Reopening R1 requires evidence of a finite operation that returns
+with CS and buffers safe for caller cleanup. [SDK source and call sequence](ESP_IDF.md#esp-idf-601-polling-audit)
+
+The following upstream checkouts were read as design references. These
+choices describe the proposed integration.
+
+| Sibling path relative to this repository | Reviewed HEAD | Design choice |
+| --- | --- | --- |
+| `../INA228/examples/esp_idf/basic/main/Ina228IdfI2cTransport.{h,cpp}` | `c69d3a797aa3df34eea41947516f8e3260beec17` | Use a borrowed context, role-specific error mapping and retained ownership after cleanup failure. Omit the I2C APIs and separate error channel. |
+| `../INA3221/examples/esp_idf/basic/components/INA3221/CMakeLists.txt` | `4652540c1f68f0eee19c135f0941101dd02eb408` | Use a component with a fixed name independent of the checkout directory. |
+| `../SCD41/examples/idf/basic/components/SCD41/CMakeLists.txt` | `de7d79754970a6853f6f935493e30937d05f867d` | Resolve the core sources relative to the wrapper. |
+| `../OPT4001/examples/esp_idf/basic/{CMakeLists.txt,main/CMakeLists.txt,sdkconfig.defaults}` | `f17d4944640145773d3331e155a5bc728fcc4c66` | Adopt the minimal project and 1 kHz tick. Omit the root extra-component path. |
+| `../ADS1261/docs/prompts/01_NATIVE_ADAPTER.md` and `../ADS1261/src/platform/arduino/ADS1261ArduinoBackend.cpp` | `7065435b74f065af662df0529d9b8b33d369d271` | Retain the callback-budget rule and eight-attempt sleep design. The S3 source contradicts the proposed polling bound. |
+
+**Local verification, 2026-12-01.** The source audit used upstream tags in a
+temporary Git repository because the prescribed `C:\esp` installation was
+absent. The production sources were identical to the fetched base above.
+
+| Check | Result |
+| --- | --- |
+| Host tests, Python 3.13.12 and MinGW-w64 GCC 15.2.0 | PASS. `python tools/run_native_suite.py` completed all 12 runners, including the four specified deadline regressions. The separate pinned-SDK register probe passed both cases for each target. |
+| Sanitizers | BLOCKED. Both native suite sanitizer commands reached the linker. The compiler installation lacks `libasan` and `libubsan`. |
+| Static checks and documentation | PASS. The CI static commands, HIL parser tests, `git diff --check` and `doxygen Doxyfile` passed locally. Local Doxygen was 1.15.0. CI pins 1.9.8. |
+| Package and installed consumers | PASS. `python tools/check_packaged_consumer.py` verified all 30 archive members, ran the clean host consumer and linked the installed Arduino consumer and copied diagnostic CLI for S2 and S3 with PlatformIO Core 6.1.19. |
+| Native ESP-IDF target and packaged native-example builds | NOT RUN. The source audit triggered the stop condition before an application was built. |
+| Twelve PlatformIO Arduino example builds | NOT RUN. The change touched no files compiled by those examples. |
+| Remote CI | NOT RUN by this audit. Prompt 01 specifies local verification. |
+| Physical hardware | NOT RUN. The register probe executes on the host. |
 
 Acceptance for scope expansion:
 
@@ -109,9 +139,9 @@ Acceptance for scope expansion:
    GPIO, scheduler, and lock ownership outside the neutral core.
 2. Implement the current callbacks with manual CS, full-duplex bounded frame
    transfer, role-correct error/detail mapping, explicit DRDY capability,
-   modulo clocks, yielding sleep, and paired finite shared-bus arbitration.
-   Prove callback duration and cleanup behavior, including contention and
-   unsupported SDK timeout/cancellation limitations; do not discard budgets.
+   modulo clocks and yielding sleep. The example uses a dedicated host with
+   both bus-lock callbacks null. Prove callback duration and terminal cleanup
+   for the selected SDK primitive.
 3. Add host adapter/fault tests and actual clean native IDF S2/S3 application
    builds for the selected SDK. Current component metadata checks and Arduino
    target builds do not substitute for these builds.
@@ -120,8 +150,9 @@ Acceptance for scope expansion:
    Keep the core forbidden-framework checks intact; do not disable the guard
    just to make copied historical sources pass.
 5. On real hardware, capture mode/clock/CS timing, DRDY and no-DRDY readiness,
-   faults, deadline/cleanup behavior, RTD/reference-resistor accuracy, and
-   shared-SPI load. Retain exact firmware/SDK/fixture evidence.
+   faults, deadline/cleanup behavior and RTD/reference-resistor accuracy.
+   R2 covers shared-SPI load for consumers that implement arbitration.
+   Retain exact firmware/SDK/fixture evidence.
 
 Even if only a native component smoke-build harness is needed, document that
 smaller validation improvement honestly; it would not create a supported
@@ -159,10 +190,8 @@ git show origin/feature/idf-port:examples/esp_idf/basic/main/Max31865IdfSpi.cpp
 
 1. Repeat graph and semantic comparisons when either tip moves. Keep current
    implementation and this disposition on the existing main branch.
-2. Decide R1 from an actual application requirement. If not needed, archive the
-   unique port tip and retire its active branch after checking PR/consumer use.
-   If needed, retain it temporarily as historical reference while implementing
-   R1 against main; do not merge all four commits as a unit.
+2. Retain the unique port tip as a historical reference. Any future R1
+   implementation must satisfy the current callback contract on main.
 3. Before deleting the branch, preserve its exact SHA under a durable archive
    ref or verified Git bundle. This document's SHA is a locator, not a mechanism
    that prevents Git garbage collection. No refs were deleted by this review.

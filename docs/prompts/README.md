@@ -28,7 +28,7 @@ compatibility layer is added.
 
 | Audit item | Prompt | Requires | Status / scope |
 | --- | --- | --- | --- |
-| R1 transport, ownership, SDK limits, guards | [01 Native adapter](01_NATIVE_ADAPTER.md) | none | NOT IMPLEMENTED. Example-owned adapter, SDK-fake tests, S3/S2 builds, scope election. Local checks only. |
+| R1 transport, ownership, SDK limits, guards | [01 Native adapter](01_NATIVE_ADAPTER.md) | none | NOT IMPLEMENTED. SDK stop condition reached on ESP32-S3. [Source evidence](../ESP_IDF.md#esp-idf-601-polling-audit). |
 | R1 application, CLI, package, CI | [02 Native application and CI](02_NATIVE_APPLICATION_AND_CI.md) | 01 complete | NOT IMPLEMENTED. Native diagnostic app with full CLI parity, contract checker, package and CI job, and the single remote-CI checkpoint. |
 | R2 physical qualification | none | - | Separate hardware acceptance (`../HARDWARE_BRINGUP.md`, `../TESTING.md`). No board is available; physical evidence stays NOT RUN. |
 | Historical neutral-core refactor, component, wrapper | none | - | Already equivalent on main ([retained review](../RETAINED_BRANCH_AUDIT.md)). |

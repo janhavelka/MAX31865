@@ -28,6 +28,8 @@
   telemetry, calibration store, or machine-safety policy is included.
 - No native ESP-IDF backend/example is bundled. ESP-IDF component metadata
   exposes the neutral core; the application owns and validates all callbacks.
+  On ESP32-S3, ESP-IDF 6.0.1 polling can spin before the first SPI clock.
+  Frame length cannot bound callback duration. [SDK evidence](ESP_IDF.md#esp-idf-601-polling-audit)
 - Default CVD conversion is limited to -200 to +850 degrees C. Custom domains
   and coefficients are accepted only after analytic derivative/extrema checks
   over the complete domain, plus finite strictly increasing grid and

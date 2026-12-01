@@ -26,6 +26,8 @@ publication is explicitly authorized.
 
 ### Added
 
+- Documented the ESP-IDF 6.0.1 pre-transfer wait on ESP32-S3 that blocks
+  the planned native SPI adapter. [SDK audit](docs/ESP_IDF.md#esp-idf-601-polling-audit)
 - Ordered implementation prompts for a future native ESP-IDF example adapter,
   application and CI/package checks; implementation remains pending.
 - Framework-neutral, noncopyable synchronous `MAX31865` driver with borrowed

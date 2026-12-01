@@ -143,7 +143,9 @@ idf_component.yml          Core-only ESP-IDF component metadata
   maintained native example with an example-owned SPI adapter and the shared
   diagnostic CLI). The ordered set in `docs/prompts/` describes it; executing
   that set authorizes the AGENTS, README, docs, checker/guard, package and CI
-  changes it lists. Until it lands, the rules above describe the current tree.
+  changes it lists. Prompt 01 reached its SDK stop condition on ESP32-S3
+  before implementation (see `docs/ESP_IDF.md`). The rules above describe
+  the current tree.
 
 ## Status and health
 
