@@ -12,24 +12,12 @@ validated on real MAX31865 hardware. These changes remain unreleased until the
 required HIL matrix passes, its real-hardware results are accepted, and
 publication is explicitly authorized.
 
-### Fixed
-
-- Package payload excludes `CLAUDE.md` (agent guidance, like `AGENTS.md`) from
-  the PlatformIO export and ESP-IDF component archive, so the exact-archive
-  check passes again.
-
-- Documentation CI installs Graphviz for the generated diagrams and selects
-  the root README by path, so nested README files do not become duplicate
-  main pages in Doxygen 1.9.8. Warning checks remain enabled.
-- Removed an extra trailing blank line in `Protocol.h` that failed the
-  committed-tree whitespace check.
-
 ### Added
 
-- Documented the ESP-IDF 6.0.1 pre-transfer wait on ESP32-S3 that blocks
-  the planned native SPI adapter. [SDK audit](https://github.com/janhavelka/MAX31865/blob/08a05deb5a7101fc1384de7ef181a94e50f83e23/docs/ESP_IDF.md#esp-idf-601-polling-audit)
-- Ordered implementation prompts for a future native ESP-IDF example adapter,
-  application and CI/package checks; implementation remains pending.
+- Added a host probe against ESP-IDF 6.0.1 source. It shows that ESP32-S3
+  waits for a configuration acknowledgement before clocking a frame, which
+  prevents the proposed polling adapter from guaranteeing a finite callback.
+  [SDK audit](https://github.com/janhavelka/MAX31865/blob/08a05deb5a7101fc1384de7ef181a94e50f83e23/docs/ESP_IDF.md#esp-idf-601-polling-audit)
 - Framework-neutral, noncopyable synchronous `MAX31865` driver with borrowed
   `MAX31865Transport` callbacks and zero-I/O construction, destruction, and
   `end()`.
@@ -60,11 +48,6 @@ publication is explicitly authorized.
 
 ### Changed
 
-- Revised the native ESP-IDF prompts in `docs/prompts/` for the owner's
-  2026-11-16 election: ESP-IDF 6.0.1 for ESP32-S3/S2, `examples/esp_idf/basic`
-  with the shared diagnostic CLI, the polled dedicated-host SPI timeout
-  decision, and one remote-CI checkpoint in prompt 02. Implementation remains
-  pending.
 - Unified author, copyright and contact metadata: THYMOS Solution s.r.o.,
   Jan Havelka, info@thymos.cz.
 - SPI host configuration, pins, task ownership, serialization, retry policy,
@@ -122,6 +105,11 @@ publication is explicitly authorized.
   curves with zero-valued polynomial terms.
 - Read-only probe no longer writes threshold registers or changes health/last
   operation, avoiding false latched threshold faults during acquisition.
+- Excluded `CLAUDE.md` from the PlatformIO export and ESP-IDF component archive.
+- Documentation CI installs Graphviz for diagrams and selects the root README
+  by path so Doxygen 1.9.8 generates a single main page.
+- Removed an extra trailing blank line in `Protocol.h` that failed the
+  committed-tree whitespace check.
 
 ### Removed
 

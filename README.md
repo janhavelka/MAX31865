@@ -1,10 +1,13 @@
 # MAX31865
 
-A deterministic, status-first MAX31865 RTD-to-digital converter driver with a
-framework-neutral C++ core and a guarded Arduino SPI adapter. The supported
-repository targets are ESP32-S2 and ESP32-S3 with PlatformIO/Arduino; the core
-can also be consumed by ESP-IDF applications through application-supplied
-transport callbacks.
+A synchronous C++ driver for the MAX31865 RTD-to-digital converter. The
+package includes an Arduino SPI adapter and six Arduino examples for ESP32-S2
+and ESP32-S3, built with PlatformIO.
+
+ESP-IDF applications can use the core component by supplying their own SPI,
+GPIO and timing callbacks. On ESP32-S3, ESP-IDF 6.0.1 polling can wait
+indefinitely before the first SPI clock. This blocks the proposed native
+adapter and diagnostic example. [ESP-IDF callback guide and SDK audit](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md)
 
 The library owns MAX31865 framing, register state, conversion sequencing,
 fault handling, Callendar-Van Dusen conversion, and passive health accounting.
@@ -13,16 +16,12 @@ serialization, retries, recovery policy, logging, persistence, and machine
 safety. The core creates no task, queue, ISR bridge, logger, or steady-state
 heap allocation.
 
-Target compilation and host tests are software evidence, not proof of the
-actual board wiring, analog accuracy, cable-fault behavior, or long-duration
-hardware reliability. Complete the documented HIL checks before release use.
-
 ## Release status
 
-`1.0.0` is the planned first release. No project version has been published or
-validated on real MAX31865 hardware. The current tree remains unreleased until
-the required HIL matrix passes, its real-hardware results are accepted, and
-publication is explicitly authorized.
+`1.0.0` is the planned first release. Verification covers host tests, package
+checks and Arduino target builds. Board wiring, analog accuracy, cable faults
+and long-duration operation still require hardware-in-the-loop (HIL) testing.
+Publication requires accepted hardware results and explicit authorization.
 
 ## Start here
 
@@ -30,11 +29,8 @@ publication is explicitly authorized.
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/ARCHITECTURE.md">Architecture and ownership</a>
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/ARDUINO.md">Arduino integration</a>
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/CLI.md">Standalone diagnostic CLI</a>
-- <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md">ESP-IDF callback integration</a>
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/HARDWARE_BRINGUP.md">Hardware bringup</a>
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/DATASHEET_AUDIT.md">Data-sheet audit</a>
-- <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md">Retained branch review</a>
-- <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/prompts/README.md">Native integration implementation prompts</a>
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/TESTING.md">Testing</a>
 - <a href="https://github.com/janhavelka/MAX31865/blob/main/docs/KNOWN_LIMITATIONS.md">Known limitations</a>
 
@@ -44,7 +40,7 @@ The primary device authority is Analog Devices' official
 The repository audit checked the official source again on 2026-08-07; Rev. 3
 (7/15) remained the current functional data sheet.
 
-## Minimal Arduino shape
+## Arduino setup
 
 ```cpp
 #include <Arduino.h>

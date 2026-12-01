@@ -1,12 +1,12 @@
 # Prompt 01: native ESP-IDF SPI adapter, scope election and guards
 
-**Status: NOT IMPLEMENTED.** The [ESP32-S3 pre-transfer wait](../ESP_IDF.md#esp-idf-601-polling-audit)
+**Archived. Audit complete, adapter unimplemented.** The [ESP32-S3 pre-transfer wait](../../ESP_IDF.md#esp-idf-601-polling-audit)
 triggered the stop condition on 2026-12-01. Audit mapping: R1 transport, ownership and SDK
 limits. Requires: none. Next: [02](02_NATIVE_APPLICATION_AND_CI.md). Revision
 anchor: `8a0c24b3a295fb46676bcbf34da40652138c4cbb`; record the fetched `main`
 HEAD at entry. Historical reference only:
-`5263d9032b0185604696f777ef136558a8e3eb6e`. Apply the [index](README.md)
-decisions and common rules.
+`5263d9032b0185604696f777ef136558a8e3eb6e`. The [archive index](README.md)
+links to the original decisions and common rules.
 
 ## Outcome and scope
 

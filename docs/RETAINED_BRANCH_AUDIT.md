@@ -1,7 +1,9 @@
 # Retained ESP-IDF port branch review
 
-Review date: 2026-10-23. Reviewed current `main`:
-`47357045f99c89ca1c7b75bd625d69db4956faab`.
+The branch comparison used `main` at
+`47357045f99c89ca1c7b75bd625d69db4956faab` on 2026-10-23.
+The SDK follow-up on 2026-12-01 found a pre-transfer wait that blocks the
+proposed native integration. [SDK audit](ESP_IDF.md#esp-idf-601-polling-audit)
 
 ## Decision
 
@@ -90,11 +92,12 @@ The old adapter is not a ready-made implementation for R1:
   The branch itself supplies no evidence qualifying those details on current
   ESP-IDF or current driver code.
 
-## Remaining actionable work
+## Native integration and hardware qualification
 
-The [implementation prompt set](prompts/README.md) turns R1's deliberate
-native-integration scope expansion into two ordered software tasks. These
-tasks are NOT IMPLEMENTED; R2 remains separate hardware qualification.
+The archived proposal covers an example-owned native adapter followed by
+a diagnostic application using the shared CLI engine. The adapter audit is
+complete. Both implementations remain blocked, and physical qualification
+(R2) remains open. [Archived requirements](archive/native-esp-idf/README.md)
 
 ### R1 - Maintained native ESP-IDF integration
 
@@ -201,7 +204,7 @@ git show origin/feature/idf-port:examples/esp_idf/basic/main/Max31865IdfSpi.cpp
    only owned changes, commit/push without force, and confirm upstream sync.
    The lead owns Git mutations for shared agent work.
 
-## Checks performed and CI boundary
+## Checks performed for the 2026-10-23 branch comparison
 
 This documentation review passed `tools/check_framework_boundaries.py`,
 `check_deleted_api.py`, `check_transport_contract.py`,

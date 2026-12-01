@@ -1,10 +1,10 @@
 # ESP-IDF callback integration
 
-The repository packages the framework-neutral MAX31865 core as an ESP-IDF
-component. It intentionally does not bundle a native ESP-IDF SPI/GPIO backend
-or claim a native target build. An ESP-IDF application supplies and validates
-its own `MAX31865Transport` callbacks and owns the SPI bus/device handles, GPIO
-lifecycle, timing functions, locking, and `esp_err_t` mapping.
+ESP-IDF applications can use the packaged C++17 core component. Your
+application owns the SPI host, device and GPIOs. Supply a `MAX31865Transport`
+with callbacks for SPI, manual CS, timing, optional DRDY and shared-bus
+arbitration when needed. The repository's SPI adapter and diagnostic CLI
+target Arduino. The native ESP-IDF adapter and CLI remain unimplemented.
 
 The application adapter must provide:
 
@@ -60,7 +60,7 @@ hardware CS, and use 1–9 full-duplex bytes at an actual SCLK of 100 kHz to
 “if the selected primitive cannot honor that budget, the callback must not
 claim that it can”. A zero budget permits one immediate attempt.
 
-**Prompt 01 stopped at the ESP32-S3 pre-transfer wait.** In ESP-IDF
+**The ESP32-S3 polling path can block before the first SPI clock.** In ESP-IDF
 `v6.0.1` (`8c19b156084a0753687347cca1f5355782893533`), the terminal
 polling wrapper calls start and end with `portMAX_DELAY`. Polling start
 calls `spi_new_trans`, which calls `spi_hal_user_start` even with DMA

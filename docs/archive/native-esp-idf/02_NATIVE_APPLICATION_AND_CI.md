@@ -1,12 +1,12 @@
 # Prompt 02: native diagnostic application, package and CI checkpoint
 
-**Status: NOT IMPLEMENTED.** Audit mapping: R1 application, CLI, package and
+**Archived. Blocked before implementation.** Audit mapping: R1 application, CLI, package and
 CI. Requires: [01](01_NATIVE_ADAPTER.md) complete, with adapter tests and both
 6.0.1 target builds passing and the framework guard updated. Revision anchor:
 `8a0c24b3a295fb46676bcbf34da40652138c4cbb`; record the fetched `main` HEAD and
 01's final SHA at entry. Historical reference only:
-`5263d9032b0185604696f777ef136558a8e3eb6e`. Apply the [index](README.md)
-decisions and common rules. This is the set's only remote-CI checkpoint.
+`5263d9032b0185604696f777ef136558a8e3eb6e`. The [archive index](README.md)
+links to the original decisions and common rules. This was the planned remote-CI checkpoint.
 
 ## Outcome and scope
 

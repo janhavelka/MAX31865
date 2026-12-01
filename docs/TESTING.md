@@ -47,6 +47,10 @@ real native begin/configure/read/probe/end consumer, and compiles the copied
 installed `06_diagnostic_cli` example for both ESP32-S2 and ESP32-S3. It does
 not rely on repository-only include paths.
 
+The optional ESP-IDF polling probe compiles selected SDK functions on the
+host using simulated ESP32-S2 and ESP32-S3 registers. The audit records the
+pinned SDK revision, command and expected observations. [ESP-IDF polling audit](ESP_IDF.md#esp-idf-601-polling-audit)
+
 ## Arduino target builds
 
 On Windows use the repository wrapper so the existing PlatformIO Core is used
