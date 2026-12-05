@@ -168,8 +168,10 @@ def check_platformio() -> None:
         fail("platformio.ini does not use the exact MAX31865 platform pin")
     if parser.get("env", "framework", fallback="") != "arduino":
         fail("platformio.ini shared framework must be Arduino")
-    if parser.get("env", "extra_scripts", fallback="") != "pre:scripts/generate_version.py":
-        fail("version verification must be one shared pre-build script")
+    if parser.get("env", "extra_scripts", fallback="") != (
+        "pre:scripts/generate_version.py, post:scripts/generate_version.py"
+    ):
+        fail("version verification must be the one shared pre:/post: script pair")
     if parser.get("platformio", "default_envs", fallback="") != "ex_diagnostic_s3":
         fail("default environment must be ex_diagnostic_s3")
 

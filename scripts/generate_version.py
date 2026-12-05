@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Generate or verify the tracked stable Version.h from library.json."""
+"""Generate or verify the tracked stable Version.h from library.json.
+
+As a PlatformIO ``pre:`` extra script it verifies Version.h. As a ``post:``
+extra script it adds the diagnostic CLI build metadata defines (git commit and
+status, target, framework and build kind) to the project-source environment
+only, so the framework and libraries keep identical flags and PlatformIO reuses
+their objects. List the script in both phases:
+    extra_scripts = pre:scripts/generate_version.py, post:scripts/generate_version.py
+Without the ``post:`` entry, the ``pre:`` run falls back to the global
+environment, which works but recompiles the framework whenever the commit or
+worktree status changes.
+"""
 
 from __future__ import annotations
 
@@ -8,11 +19,21 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 
 try:
     Import("env")  # type: ignore[name-defined]
 except Exception:
     env = None
+
+projenv = None
+if env is not None:
+    try:
+        # PlatformIO exports projenv once the project builder exists, so only
+        # post: scripts see it. SCons raises UserError before that.
+        Import("projenv")  # type: ignore[name-defined]
+    except Exception:  # pylint: disable=broad-except
+        projenv = None
 
 
 SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -105,12 +126,25 @@ def _cpp_string_literal(value: str) -> str:
     return f'\\"{escaped}\\"'
 
 
-def _append_cli_build_metadata(root: pathlib.Path) -> None:
-    if env is None:
+def _is_cli_build() -> bool:
+    return env is not None and str(env.get("PIOENV", "")).startswith("ex_diagnostic_")
+
+
+def _post_phase_configured() -> bool:
+    scripts = env.GetProjectOption("extra_scripts", [])
+    if isinstance(scripts, str):
+        scripts = [scripts]
+    for entry in scripts:
+        entry = str(entry).strip().replace("\\", "/")
+        if entry.startswith("post:") and entry.endswith("/generate_version.py"):
+            return True
+    return False
+
+
+def _append_cli_build_metadata(target_env, root: pathlib.Path) -> None:
+    if not _is_cli_build():
         return
     pioenv = str(env.get("PIOENV", ""))
-    if not pioenv.startswith("ex_diagnostic_"):
-        return
     try:
         commit_result = subprocess.run(
             ["git", "rev-parse", "--short=12", "HEAD"],
@@ -138,7 +172,7 @@ def _append_cli_build_metadata(root: pathlib.Path) -> None:
         ) if status_result.returncode == 0 else "unknown"
     except Exception:
         commit, status = "unknown", "unknown"
-    env.Append(
+    target_env.Append(
         CPPDEFINES=[
             ("MAX31865_CLI_GIT_COMMIT", _cpp_string_literal(commit)),
             ("MAX31865_CLI_GIT_STATUS", _cpp_string_literal(status)),
@@ -170,7 +204,17 @@ def command_line() -> int:
 
 if env is not None:
     root = project_root()
-    check(root)
-    _append_cli_build_metadata(root)
+    if projenv is not None:
+        _append_cli_build_metadata(projenv, root)
+    else:
+        check(root)
+        if _is_cli_build() and not _post_phase_configured():
+            print(
+                "generate_version.py: no post: entry in extra_scripts; build "
+                "metadata goes to the global environment and forces framework "
+                "rebuilds",
+                file=sys.stderr,
+            )
+            _append_cli_build_metadata(env, root)
 elif __name__ == "__main__":
     raise SystemExit(command_line())

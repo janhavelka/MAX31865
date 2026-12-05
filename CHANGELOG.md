@@ -110,6 +110,9 @@ publication is explicitly authorized.
   by path so Doxygen 1.9.8 generates a single main page.
 - Removed an extra trailing blank line in `Protocol.h` that failed the
   committed-tree whitespace check.
+- Stop recompiling the framework whenever the commit or worktree status
+  changes: `generate_version.py` also runs as a `post:` script and adds the
+  diagnostic CLI commit and status to project sources only.
 
 ### Removed
 
