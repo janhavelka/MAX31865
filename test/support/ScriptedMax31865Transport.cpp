@@ -37,11 +37,6 @@ Max31865DeviceModel &ScriptedMax31865Transport::device()
     return _device;
 }
 
-const Max31865DeviceModel &ScriptedMax31865Transport::device() const
-{
-    return _device;
-}
-
 void ScriptedMax31865Transport::resetLog()
 {
     memset(_events, 0, sizeof(_events));
@@ -199,7 +194,6 @@ MAX31865Status ScriptedMax31865Transport::setChipSelect(bool asserted)
         ? EventKind::ChipSelectAssert
         : EventKind::ChipSelectDeassert;
     TransportEvent &entry = recordEvent(kind);
-    entry.level = asserted;
     FailureInjection *const failure = takeFailure(kind, entry.matchingOrdinal);
     const bool apply = failure == nullptr || failure->status.ok() ||
         failure->effect == FailureEffect::Applied;
@@ -251,9 +245,6 @@ MAX31865Status ScriptedMax31865Transport::transfer(
     MAX31865Status result = MAX31865Status::Ok();
     if (apply) {
         result = _device.transfer(tx, rx, length);
-        if (result.ok()) {
-            memcpy(entry.rx, rx, length);
-        }
     }
     if (failure != nullptr) {
         advanceTimeUs(failure->callbackElapsedUs);
@@ -288,7 +279,6 @@ MAX31865Status ScriptedMax31865Transport::readDrdy(bool &level)
     }
     if (result.ok()) {
         level = candidate;
-        entry.level = level;
     }
     entry.result = result.code;
     return result;
@@ -376,7 +366,6 @@ TransportEvent &ScriptedMax31865Transport::recordEvent(EventKind kind)
     TransportEvent &entry = _events[_eventCount];
     memset(&entry, 0, sizeof(entry));
     entry.kind = kind;
-    entry.ordinal = static_cast<uint32_t>(_eventCount + 1U);
     entry.timeUs = _timeUs;
     const size_t index = kindIndex(kind);
     _matchingCounts[index] = _matchingCounts[index] == UINT32_MAX

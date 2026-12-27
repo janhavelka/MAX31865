@@ -44,12 +44,6 @@ static constexpr uint32_t kDeadlineClockQuantizationGuardMs = 1U;
 // one can resolve uncertain-command readiness and the second can discard that
 // proven result before the final idle CONFIG write outside the loop.
 static constexpr uint8_t kNoWaitStopPassLimit = 2U;
-static constexpr uint8_t kPersistentObservedMask =
-    static_cast<uint8_t>((1U << max31865_cmd::REG_CONFIG) |
-                         (1U << max31865_cmd::REG_HIGH_FAULT_MSB) |
-                         (1U << max31865_cmd::REG_HIGH_FAULT_LSB) |
-                         (1U << max31865_cmd::REG_LOW_FAULT_MSB) |
-                         (1U << max31865_cmd::REG_LOW_FAULT_LSB));
 
 void saturatingIncrement(uint32_t &value)
 {
@@ -86,14 +80,6 @@ bool validFilter(MAX31865Filter filter)
 {
     return filter == MAX31865Filter::Hz60 ||
            filter == MAX31865Filter::Hz50;
-}
-
-bool validFaultCycleBits(uint8_t bits)
-{
-    return bits == max31865_cmd::CONFIG_FAULT_CYCLE_NONE ||
-           bits == max31865_cmd::CONFIG_FAULT_CYCLE_AUTO ||
-           bits == max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_1 ||
-           bits == max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_2;
 }
 
 uint8_t persistentConfigByte(
@@ -556,8 +542,6 @@ void MAX31865::resetLocalState()
     _transport = MAX31865Transport{};
     _desiredConfig = max31865DefaultDeviceConfig();
     _rtdConfig = max31865DefaultRtdConfig();
-    memset(_observedRegisters, 0, sizeof(_observedRegisters));
-    _observedValidMask = 0U;
     _configurationKnown = false;
     disarmConversion();
     _chipSelectUncertain = false;
@@ -568,25 +552,7 @@ void MAX31865::resetLocalState()
     _consecutiveFailures = 0U;
     _sampleCounter = 0U;
 
-    _trackedSuccessCount = 0U;
-    _trackedFailureCount = 0U;
-    _sampleFrameAttemptCount = 0U;
-    _sampleFrameSuccessCount = 0U;
-    _sampleFrameFailureCount = 0U;
-    _noDataCount = 0U;
-    _droppedSampleCount = 0U;
-    _overrunCount = 0U;
-    _busLockTimeoutCount = 0U;
-    _busLockFailureCount = 0U;
-    _spiTransferFailureCount = 0U;
-    _chipSelectFailureCount = 0U;
-    _gpioFailureCount = 0U;
-    _drdyTimeoutCount = 0U;
-    _operationTimeoutCount = 0U;
-    _faultObservationCount = 0U;
-    _thresholdFaultObservationCount = 0U;
-    _referenceFaultObservationCount = 0U;
-    _voltageFaultObservationCount = 0U;
+    clearLifetimeCounters();
 
     _hasLastFaultStatus = false;
     _lastFaultStatus = 0U;
@@ -933,8 +899,7 @@ MAX31865Status MAX31865::synchronizeChipSelect(
         {
             _chipSelectUncertain = true;
             saturatingIncrement(_chipSelectFailureCount);
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
         if (deadlineExpired(operation))
         {
@@ -1037,8 +1002,7 @@ MAX31865Status MAX31865::openSession(
             session.selected = true;
             _chipSelectUncertain = true;
             saturatingIncrement(_chipSelectFailureCount);
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
         else
         {
@@ -1128,8 +1092,7 @@ MAX31865Status MAX31865::closeSession(
             {
                 saturatingIncrement(_chipSelectFailureCount);
             }
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
             if (deadlineExpired(operation))
             {
                 // The safety/framing failure remains terminal, while timeout
@@ -1309,10 +1272,10 @@ MAX31865Status MAX31865::readPersistentImage(
     return MAX31865Status::Ok();
 }
 
-void MAX31865::invalidateObservedState()
+void MAX31865::enterFault()
 {
+    _state = MAX31865State::Fault;
     _configurationKnown = false;
-    _observedValidMask = 0U;
 }
 
 MAX31865Status MAX31865::verifyDesiredImage(
@@ -1369,20 +1332,12 @@ MAX31865Status MAX31865::verifyDesiredImage(
         }
     }
 
-    _observedRegisters[max31865_cmd::REG_CONFIG] = actualConfig;
-    memcpy(
-        &_observedRegisters[max31865_cmd::REG_HIGH_FAULT_MSB],
-        actualThresholds,
-        sizeof(actualThresholds));
-    _observedValidMask = static_cast<uint8_t>(
-        _observedValidMask | kPersistentObservedMask);
     _configurationKnown = true;
     return MAX31865Status::Ok();
 }
 
 MAX31865Status MAX31865::applyConfigurationInternal(
     const MAX31865DeviceConfig &config,
-    bool commitDesired,
     MAX31865OperationContext &operation)
 {
     MAX31865Status status = validateDeviceConfig(config);
@@ -1406,10 +1361,9 @@ MAX31865Status MAX31865::applyConfigurationInternal(
 
     // Enter a proven normally-off, bias-off state before changing thresholds.
     const uint8_t safeConfig = persistentConfigByte(config, false, false);
-    bool mutationApplied = false;
     status = writeRegistersInternal(
         max31865_cmd::REG_CONFIG, &safeConfig, 1U, operation);
-    mutationApplied = status.ok();
+    const bool safeConfigWritten = status.ok();
     if (status.ok())
     {
         status = writeRegistersInternal(
@@ -1417,7 +1371,6 @@ MAX31865Status MAX31865::applyConfigurationInternal(
             thresholds,
             sizeof(thresholds),
             operation);
-        mutationApplied = mutationApplied || status.ok();
     }
     const uint8_t finalConfig = persistentConfigByte(
         config, config.biasEnabled, false);
@@ -1425,16 +1378,14 @@ MAX31865Status MAX31865::applyConfigurationInternal(
     {
         status = writeRegistersInternal(
             max31865_cmd::REG_CONFIG, &finalConfig, 1U, operation);
-        mutationApplied = mutationApplied || status.ok();
     }
     if (!status.ok())
     {
-        if (mutationApplied || operation.lastTransferAttempted ||
+        if (safeConfigWritten || operation.lastTransferAttempted ||
             status.code == MAX31865Error::ChipSelectFailed ||
             status.code == MAX31865Error::RestoreFailed)
         {
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
         return status;
     }
@@ -1445,14 +1396,8 @@ MAX31865Status MAX31865::applyConfigurationInternal(
     if (!status.ok())
     {
         _desiredConfig = previousDesired;
-        _state = MAX31865State::Fault;
-        invalidateObservedState();
+        enterFault();
         return status;
-    }
-    if (!commitDesired)
-    {
-        // The caller already installed this desired image before entry.
-        _desiredConfig = config;
     }
 
     disarmConversion();
@@ -1466,13 +1411,7 @@ MAX31865Status MAX31865::writeRuntimeConfig(
     uint8_t commandBits,
     MAX31865OperationContext &operation)
 {
-    const uint8_t allowedCommands =
-        max31865_cmd::CONFIG_ONE_SHOT |
-        max31865_cmd::CONFIG_FAULT_CYCLE_MASK |
-        max31865_cmd::CONFIG_FAULT_CLEAR;
-    if ((commandBits & static_cast<uint8_t>(~allowedCommands)) != 0U ||
-        !validFaultCycleBits(
-            commandBits & max31865_cmd::CONFIG_FAULT_CYCLE_MASK) ||
+    if ((commandBits & ~max31865_cmd::CONFIG_COMMAND_MASK) != 0U ||
         ((commandBits & max31865_cmd::CONFIG_ONE_SHOT) != 0U &&
          (commandBits & max31865_cmd::CONFIG_FAULT_CYCLE_MASK) != 0U) ||
         ((commandBits & max31865_cmd::CONFIG_FAULT_CLEAR) != 0U &&
@@ -1494,15 +1433,10 @@ MAX31865Status MAX31865::writeRuntimeConfig(
             status.code == MAX31865Error::ChipSelectFailed ||
             status.code == MAX31865Error::RestoreFailed)
         {
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
         return status;
     }
-    _observedRegisters[max31865_cmd::REG_CONFIG] =
-        persistentConfigByte(_desiredConfig, bias, continuous);
-    _observedValidMask = static_cast<uint8_t>(
-        _observedValidMask | (1U << max31865_cmd::REG_CONFIG));
     return MAX31865Status::Ok();
 }
 
@@ -1642,8 +1576,7 @@ MAX31865Status MAX31865::begin(const MAX31865BeginConfig &config)
     _rtdConfig = config.rtd;
     _defaultOperationTimeoutMs = config.defaultOperationTimeoutMs;
     _offlineThreshold = config.offlineThreshold;
-    _state = MAX31865State::Fault;
-    invalidateObservedState();
+    enterFault();
 
     MAX31865OperationContext operation{};
     if (config.powerReadyDelayMs > 0U)
@@ -1677,8 +1610,7 @@ MAX31865Status MAX31865::begin(const MAX31865BeginConfig &config)
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(
-            _desiredConfig, false, operation);
+        status = applyConfigurationInternal(_desiredConfig, operation);
     }
     if (status.ok())
     {
@@ -1695,8 +1627,7 @@ MAX31865Status MAX31865::begin(const MAX31865BeginConfig &config)
     }
     else
     {
-        _state = MAX31865State::Fault;
-        invalidateObservedState();
+        enterFault();
     }
     return finishOperation(
         status, trackingFor(status, true), operation);
@@ -1801,13 +1732,17 @@ MAX31865Status MAX31865::setOfflineThreshold(uint8_t threshold)
     return status;
 }
 
+bool MAX31865::conversionArmed() const
+{
+    return _continuous || _oneShotArmed;
+}
+
 void MAX31865::disarmConversion()
 {
     _continuous = false;
     _oneShotArmed = false;
     _oneShotCommitPending = false;
     _oneShotCommitUncertain = false;
-    _freshResultArmed = false;
     _readyLatched = false;
     _timedReadinessHalted = false;
     _readGuardActive = false;
@@ -1832,8 +1767,7 @@ void MAX31865::updateTimedReadiness(uint32_t nowMs)
     {
         _readGuardActive = false;
     }
-    if (_timedReadinessHalted || !_freshResultArmed ||
-        (!_continuous && !_oneShotArmed) ||
+    if (_timedReadinessHalted || !conversionArmed() ||
         !timeReached(nowMs, _nextReadyMs))
     {
         return;
@@ -1947,8 +1881,7 @@ MAX31865Status MAX31865::probe(
         if (status.code == MAX31865Error::ChipSelectFailed ||
             status.code == MAX31865Error::RestoreFailed)
         {
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
         return status;
     }
@@ -1980,8 +1913,7 @@ MAX31865Status MAX31865::probe(
     out = candidate;
     if (!matches)
     {
-        _state = MAX31865State::Fault;
-        invalidateObservedState();
+        enterFault();
         const MAX31865Status mismatch = MAX31865Status::Error(
             MAX31865Error::ProbeMismatch,
             "probe image differs from desired configuration",
@@ -2016,15 +1948,11 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
     const bool baselineOneShotArmed = _oneShotArmed;
     const bool baselineOneShotCommitPending = _oneShotCommitPending;
     const bool baselineOneShotCommitUncertain = _oneShotCommitUncertain;
-    const bool baselineFreshResultArmed = _freshResultArmed;
     const bool baselineReadyLatched = _readyLatched;
     const bool baselineTimedReadinessHalted = _timedReadinessHalted;
     const bool baselineReadGuardActive = _readGuardActive;
     const uint32_t baselineReadGuardUntilMs = _readGuardUntilMs;
     const uint32_t baselineNextReadyMs = _nextReadyMs;
-    const uint8_t baselineObservedValidMask = _observedValidMask;
-    uint8_t baselineObserved[max31865_cmd::NUM_REGISTERS]{};
-    memcpy(baselineObserved, _observedRegisters, sizeof(baselineObserved));
 
     status = synchronizeChipSelect(operation);
     if (status.ok() && _oneShotArmed)
@@ -2043,8 +1971,7 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(
-            _desiredConfig, false, operation);
+        status = applyConfigurationInternal(_desiredConfig, operation);
     }
     if (status.ok())
     {
@@ -2081,22 +2008,15 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
             _oneShotArmed = baselineOneShotArmed;
             _oneShotCommitPending = baselineOneShotCommitPending;
             _oneShotCommitUncertain = baselineOneShotCommitUncertain;
-            _freshResultArmed = baselineFreshResultArmed;
             _readyLatched = baselineReadyLatched;
             _timedReadinessHalted = baselineTimedReadinessHalted;
             _readGuardActive = baselineReadGuardActive;
             _readGuardUntilMs = baselineReadGuardUntilMs;
             _nextReadyMs = baselineNextReadyMs;
-            _observedValidMask = baselineObservedValidMask;
-            memcpy(
-                _observedRegisters,
-                baselineObserved,
-                sizeof(baselineObserved));
         }
         else
         {
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -2122,7 +2042,7 @@ MAX31865Status MAX31865::applyConfiguration(
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(config, true, operation);
+        status = applyConfigurationInternal(config, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -2167,7 +2087,6 @@ MAX31865Status MAX31865::readConfiguration(
 
     MAX31865Settings candidate{};
     candidate.rawConfig = config;
-    candidate.deviceConfig = _desiredConfig;
     candidate.deviceConfig.wireMode =
         (config & max31865_cmd::CONFIG_3WIRE) != 0U
             ? MAX31865WireMode::ThreeWire
@@ -2409,7 +2328,6 @@ MAX31865Status MAX31865::resolveFaultCycleInternal(
         _oneShotArmed = true;
         _oneShotCommitPending = false;
         _oneShotCommitUncertain = true;
-        _freshResultArmed = true;
         scheduleFirstResult();
         status = stopInternal(operation);
         if (!status.ok())
@@ -2424,10 +2342,9 @@ MAX31865Status MAX31865::resolveFaultCycleInternal(
         }
     }
 
-    uint8_t cycle = static_cast<uint8_t>(
+    const uint8_t cycle = static_cast<uint8_t>(
         config & max31865_cmd::CONFIG_FAULT_CYCLE_MASK);
-    const bool expectedBias = _continuous || _oneShotArmed ||
-        _desiredConfig.biasEnabled;
+    const bool expectedBias = conversionArmed() || _desiredConfig.biasEnabled;
     const uint8_t expectedConfig = persistentConfigByte(
         _desiredConfig, expectedBias, _continuous);
     if (cycle != max31865_cmd::CONFIG_FAULT_CYCLE_NONE ||
@@ -2472,7 +2389,6 @@ MAX31865Status MAX31865::resolveFaultCycleInternal(
                 operation,
                 MAX31865Error::OperationTimeout);
         }
-        cycle = max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_2;
     }
 
     if (status.ok() && cycle != max31865_cmd::CONFIG_FAULT_CYCLE_NONE)
@@ -2578,7 +2494,7 @@ MAX31865Status MAX31865::dataReadyInternal(
             MAX31865Error::InvalidState,
             "uncertain one-shot command requires stop or recover");
     }
-    if (!_freshResultArmed ||
+    if (!conversionArmed() ||
         (_state != MAX31865State::Converting && !_oneShotArmed))
     {
         out = false;
@@ -2776,7 +2692,6 @@ MAX31865Status MAX31865::startContinuousInternal(
     _oneShotArmed = false;
     _oneShotCommitPending = false;
     _oneShotCommitUncertain = false;
-    _freshResultArmed = true;
     scheduleFirstResult();
     _state = MAX31865State::Converting;
     if (deadlineExpired(operation))
@@ -2826,7 +2741,6 @@ MAX31865Status MAX31865::triggerSingleInternal(
             _oneShotArmed = true;
             _oneShotCommitPending = operation.lastDeassertUnknown;
             _oneShotCommitUncertain = !operation.lastTransferApplied;
-            _freshResultArmed = true;
             scheduleFirstResult();
             _state = MAX31865State::Converting;
         }
@@ -2842,7 +2756,6 @@ MAX31865Status MAX31865::triggerSingleInternal(
     _oneShotArmed = true;
     _oneShotCommitPending = false;
     _oneShotCommitUncertain = false;
-    _freshResultArmed = true;
     scheduleFirstResult();
     _state = MAX31865State::Converting;
     if (deadlineExpired(operation))
@@ -3079,8 +2992,7 @@ MAX31865Status MAX31865::stopInternal(
             disarmConversion();
             if (!status.ok())
             {
-                _state = MAX31865State::Fault;
-                invalidateObservedState();
+                enterFault();
                 return status;
             }
             break;
@@ -3134,8 +3046,7 @@ MAX31865Status MAX31865::restoreIdleAfterPrimaryFailure(
     mergeTimeoutObservations(operation, cleanupOperation);
     if (!cleanup.ok())
     {
-        _state = MAX31865State::Fault;
-        invalidateObservedState();
+        enterFault();
         return MAX31865Status::Error(
             MAX31865Error::RestoreFailed,
             "conversion setup and idle-state restore both failed",
@@ -3195,8 +3106,7 @@ MAX31865Status MAX31865::restoreIdleAfterConsumedOneShot(
 
     // The conversion frame has already been consumed, but the actual idle
     // VBIAS state no longer matches the desired image until recover() proves it.
-    _state = MAX31865State::Fault;
-    invalidateObservedState();
+    enterFault();
     return result.ok()
         ? cleanup
         : MAX31865Status::Error(
@@ -3275,11 +3185,9 @@ MAX31865Status MAX31865::dataReady(bool &out, uint32_t timeoutMs)
         status = validateTimeout(timeoutMs, false);
     }
     MAX31865OperationContext operation{};
-    if (status.ok() && !_freshResultArmed)
+    if (status.ok() && !conversionArmed())
     {
-        // Match the managed ADS-style availability contract: a cached
-        // no-conversion result is zero-I/O and does not create a protocol
-        // operation merely to sample the clock.
+        // No conversion is armed, so even the clock callback is unnecessary.
         out = false;
         return finishOperation(
             MAX31865Status::Ok(),
@@ -3300,13 +3208,7 @@ MAX31865Status MAX31865::dataReady(bool &out, uint32_t timeoutMs)
         out = candidate;
     }
     return finishOperation(
-        status,
-        status.ok()
-            ? (operation.lastFrameCommitted
-                   ? MAX31865TrackingOutcome::Success
-                   : MAX31865TrackingOutcome::Untracked)
-            : trackingFor(status, false),
-        operation);
+        status, trackingFor(status, operation.lastFrameCommitted), operation);
 }
 
 void MAX31865::commitSample(
@@ -3325,23 +3227,10 @@ void MAX31865::commitSample(
 MAX31865Status MAX31865::readSampleInternal(
     MAX31865Sample &out,
     const MAX31865ReadOptions *options,
-    MAX31865OperationContext &operation,
-    bool requireFresh)
+    MAX31865OperationContext &operation)
 {
-    if (requireFresh && !_freshResultArmed)
-    {
-        return MAX31865Status::Error(
-            MAX31865Error::NoData,
-            "no fresh conversion is armed");
-    }
-    if (_state == MAX31865State::Converting &&
-        _oneShotArmed && !requireFresh)
-    {
-        return MAX31865Status::Error(
-            MAX31865Error::InvalidState,
-            "immediate read is unsafe during an armed one-shot");
-    }
-
+    // Fresh paths have already proved readiness. readSample() checks
+    // the immediate-read precondition before starting its deadline.
     const auto consumeConversion = [this, &operation]() -> MAX31865Status
     {
         if (_continuous)
@@ -3402,8 +3291,7 @@ MAX31865Status MAX31865::readSampleInternal(
             // ambiguous, so require explicit recovery instead of risking a
             // stale one-shot result.
             disarmConversion();
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
         }
         return status;
     }
@@ -3520,10 +3408,7 @@ MAX31865Status MAX31865::readSampleInternal(
         saturatingIncrement(_droppedSampleCount);
         return consumption;
     }
-    if (_sampleCounter < UINT32_MAX)
-    {
-        ++_sampleCounter;
-    }
+    saturatingIncrement(_sampleCounter);
     candidate.sampleCounter = _sampleCounter;
     candidate.flags = static_cast<uint8_t>(
         candidate.flags | MAX31865_SAMPLE_FLAG_DATA_VALID);
@@ -3550,7 +3435,7 @@ MAX31865Status MAX31865::poll(
         status = validateTimeout(timeoutMs, false);
     }
     MAX31865OperationContext operation{};
-    if (status.ok() && !_freshResultArmed)
+    if (status.ok() && !conversionArmed())
     {
         // This is a local availability observation, not a timed protocol
         // operation. Preserve the MAX31865 NoData/counter contract without a
@@ -3568,7 +3453,7 @@ MAX31865Status MAX31865::poll(
         operation = makeOperation(timeoutMs);
     }
     MAX31865Sample candidate{};
-    const bool wasOneShot = _oneShotArmed && !_continuous;
+    const bool wasOneShot = _oneShotArmed;
     bool ready = false;
     if (status.ok())
     {
@@ -3583,7 +3468,7 @@ MAX31865Status MAX31865::poll(
     }
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation, true);
+        status = readSampleInternal(candidate, options, operation);
     }
     if (wasOneShot && !_oneShotArmed)
     {
@@ -3634,7 +3519,7 @@ MAX31865Status MAX31865::readSample(
     MAX31865Sample candidate{};
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation, false);
+        status = readSampleInternal(candidate, options, operation);
     }
     if ((status.ok() || status.code == MAX31865Error::DeviceFault) &&
         (candidate.flags & MAX31865_SAMPLE_FLAG_FRAME_VALID) != 0U)
@@ -3651,7 +3536,7 @@ MAX31865Status MAX31865::readSingle(
 {
     MAX31865Status status = requireOperational();
     if (status.ok() &&
-        (_state != MAX31865State::Converting || !_freshResultArmed))
+        (_state != MAX31865State::Converting || !conversionArmed()))
     {
         status = MAX31865Status::Error(
             MAX31865Error::InvalidState,
@@ -3667,14 +3552,14 @@ MAX31865Status MAX31865::readSingle(
         operation = makeOperation(timeoutMs);
     }
     MAX31865Sample candidate{};
-    const bool wasOneShot = _oneShotArmed && !_continuous;
+    const bool wasOneShot = _oneShotArmed;
     if (status.ok())
     {
         status = waitForReadyInternal(operation);
     }
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation, true);
+        status = readSampleInternal(candidate, options, operation);
     }
     if (wasOneShot && !_oneShotArmed)
     {
@@ -3721,7 +3606,7 @@ MAX31865Status MAX31865::readOneShot(
     }
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation, true);
+        status = readSampleInternal(candidate, options, operation);
     }
 
     // A plain readiness timeout deliberately leaves the one-shot armed so the
@@ -3906,8 +3791,7 @@ MAX31865Status MAX31865::runAutomaticFaultDetection(
         }
         else
         {
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
             const MAX31865Error primaryCode = status.code;
             status = status.ok()
                 ? cleanup
@@ -4059,8 +3943,7 @@ MAX31865Status MAX31865::runManualFaultDetection(
         }
         else
         {
-            _state = MAX31865State::Fault;
-            invalidateObservedState();
+            enterFault();
             const MAX31865Error primaryCode = status.code;
             status = status.ok()
                 ? cleanup
@@ -4081,27 +3964,9 @@ MAX31865Status MAX31865::setFaultThresholdsRaw(
     const MAX31865FaultThresholds &thresholds,
     uint32_t timeoutMs)
 {
-    MAX31865Status status = requireReady();
-    if (status.ok())
-    {
-        status = validateTimeout(timeoutMs, false);
-    }
     MAX31865DeviceConfig candidate = _desiredConfig;
     candidate.thresholds = thresholds;
-    if (status.ok())
-    {
-        status = validateDeviceConfig(candidate);
-    }
-    MAX31865OperationContext operation{};
-    if (status.ok())
-    {
-        operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
-        status = applyConfigurationInternal(candidate, true, operation);
-    }
-    return finishOperation(status, trackingFor(status, true), operation);
+    return applyConfiguration(candidate, timeoutMs);
 }
 
 MAX31865Status MAX31865::readFaultThresholdsRaw(
@@ -4185,7 +4050,7 @@ MAX31865Status MAX31865::setFaultThresholdsResistance(
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(candidate, true, operation);
+        status = applyConfigurationInternal(candidate, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -4287,7 +4152,7 @@ MAX31865Status MAX31865::setFaultThresholdsTemperature(
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(candidate, true, operation);
+        status = applyConfigurationInternal(candidate, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -4452,15 +4317,9 @@ MAX31865Status MAX31865::readRegister(
     {
         operation = makeOperation(timeoutMs);
     }
-    uint8_t candidate = 0U;
     if (status.ok())
     {
-        status = readRegistersInternal(
-            address, &candidate, 1U, operation);
-    }
-    if (status.ok())
-    {
-        out = candidate;
+        status = readRegistersInternal(address, &out, 1U, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -4493,15 +4352,9 @@ MAX31865Status MAX31865::readRegisters(
     {
         operation = makeOperation(timeoutMs);
     }
-    uint8_t candidate[max31865_cmd::NUM_REGISTERS]{};
     if (status.ok())
     {
-        status = readRegistersInternal(
-            startAddress, candidate, length, operation);
-    }
-    if (status.ok())
-    {
-        memcpy(out, candidate, length);
+        status = readRegistersInternal(startAddress, out, length, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -4528,7 +4381,7 @@ MAX31865Status MAX31865::writeRegister(
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(candidate, true, operation);
+        status = applyConfigurationInternal(candidate, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -4556,7 +4409,7 @@ MAX31865Status MAX31865::writeRegisterVerified(
     }
     if (status.ok())
     {
-        status = applyConfigurationInternal(candidate, true, operation);
+        status = applyConfigurationInternal(candidate, operation);
     }
     uint8_t observed = 0U;
     if (status.ok())
@@ -4571,8 +4424,7 @@ MAX31865Status MAX31865::writeRegisterVerified(
             "target diagnostic readback mismatch",
             static_cast<int32_t>(
                 (static_cast<uint32_t>(value) << 8U) | observed));
-        _state = MAX31865State::Fault;
-        invalidateObservedState();
+        enterFault();
     }
     if (status.ok())
     {
@@ -4646,7 +4498,7 @@ MAX31865Status MAX31865::restoreWritableDefaults(uint32_t timeoutMs)
     if (status.ok())
     {
         status = applyConfigurationInternal(
-            max31865DefaultDeviceConfig(), true, operation);
+            max31865DefaultDeviceConfig(), operation);
     }
     if (status.ok())
     {
@@ -4670,13 +4522,10 @@ MAX31865Status MAX31865::registerReadbackTest(
         operation = makeOperation(timeoutMs);
     }
     uint8_t saved = 0U;
-    bool savedValid = false;
-    bool patternMayHaveApplied = false;
     if (status.ok())
     {
         status = readRegistersInternal(
             max31865_cmd::REG_LOW_FAULT_LSB, &saved, 1U, operation);
-        savedValid = status.ok();
     }
     const uint8_t pattern = static_cast<uint8_t>(
         (saved ^ 0xA8U) & max31865_cmd::THRESHOLD_LSB_DEFINED_MASK);
@@ -4687,8 +4536,6 @@ MAX31865Status MAX31865::registerReadbackTest(
             &pattern,
             1U,
             operation);
-        patternMayHaveApplied = status.ok() ||
-            operation.lastTransferAttempted;
     }
     uint8_t observed = 0U;
     if (status.ok())
@@ -4710,8 +4557,8 @@ MAX31865Status MAX31865::registerReadbackTest(
     }
 
     MAX31865Status cleanup = MAX31865Status::Ok();
-    bool restoreVerified = false;
-    if (savedValid && patternMayHaveApplied)
+    // The test pattern is the only write attempted before cleanup.
+    if (operation.anyWriteMayHaveApplied)
     {
         // The saved threshold byte is application state. Restore it with one
         // immediate/no-wait cleanup attempt after deadline expiry rather than
@@ -4744,21 +4591,17 @@ MAX31865Status MAX31865::registerReadbackTest(
         if (cleanup.ok())
         {
             cleanup = verifyDesiredImage(cleanupOperation);
-            restoreVerified = cleanup.ok();
         }
         mergeTimeoutObservations(operation, cleanupOperation);
-    }
-    if (restoreVerified)
-    {
-        // A prior CS/framing failure may have put the lifecycle in Fault, but
-        // the outer cleanup has now proven CS inactive, restored the saved
-        // byte, and verified the complete desired persistent image.
-        _state = MAX31865State::Ready;
+        if (cleanup.ok())
+        {
+            // Verified restoration also resolves any prior CS uncertainty.
+            _state = MAX31865State::Ready;
+        }
     }
     if (!cleanup.ok())
     {
-        _state = MAX31865State::Fault;
-        invalidateObservedState();
+        enterFault();
         const MAX31865Error primaryCode = status.code;
         status = status.ok()
             ? cleanup

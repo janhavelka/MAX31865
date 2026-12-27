@@ -40,6 +40,16 @@ bool constructorAndEndAreZeroIoAndFullyResetState()
     CHECK_EQ(0U, initial.trackedFailureCount);
     CHECK(initial.lastOperation.ok());
     CHECK_EQ(250U, fixture.driver.defaultOperationTimeoutMs());
+    CHECK_EQ(max31865_cmd::SINGLE_CONVERSION_60HZ_MS,
+             fixture.driver.singleConversionTimeMs());
+    CHECK_EQ(max31865_cmd::CONTINUOUS_CONVERSION_60HZ_MS,
+             fixture.driver.continuousConversionTimeMs());
+    CHECK_EQ(2050U, fixture.driver.biasSettleTimeUs());
+
+    MAX31865Settings settings{};
+    CHECK_EQ(MAX31865Error::NotInitialized,
+             fixture.driver.readConfiguration(settings, 10U).code);
+    CHECK_EQ(MAX31865DriverState::UNINIT, fixture.driver.health().driverState);
 
     uint8_t output = 0xA5U;
     CHECK_EQ(MAX31865Error::NotInitialized,

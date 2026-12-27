@@ -63,6 +63,11 @@ publication is explicitly authorized.
 
 - Legacy boolean error APIs, driver-owned platform resources and reset
   operations unsupported by the device.
+- Unused private register storage and duplicate conversion state. The public
+  API is unchanged. Rebuild consumers with the matching headers and sources
+  because the driver object's layout changed.
+- Obsolete FreeRTOS test stubs and the separate Unity test entry point.
+  The native suite includes the startup and pre-initialization checks.
 - Completed work instructions and obsolete native integration plans. The
   [audit decisions](https://github.com/janhavelka/MAX31865/blob/main/docs/README.md#audit-findings)
   retain the evidence and outstanding hardware requirements.

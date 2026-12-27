@@ -25,13 +25,10 @@ enum class EventKind : uint8_t {
 
 struct TransportEvent {
     EventKind kind;
-    uint32_t ordinal;
     uint32_t matchingOrdinal;
     uint64_t timeUs;
     uint32_t argument;
-    bool level;
     uint8_t tx[max31865_cmd::MAX_FRAME_BYTES];
-    uint8_t rx[max31865_cmd::MAX_FRAME_BYTES];
     uint8_t length;
     MAX31865Error result;
 };
@@ -56,7 +53,6 @@ public:
     ScriptedMax31865Transport();
 
     Max31865DeviceModel &device();
-    const Max31865DeviceModel &device() const;
 
     void resetLog();
     void clearFailures();

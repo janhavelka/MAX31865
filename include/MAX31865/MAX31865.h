@@ -447,7 +447,6 @@ private:
     MAX31865Status verifyDesiredImage(MAX31865OperationContext &operation);
     MAX31865Status applyConfigurationInternal(
         const MAX31865DeviceConfig &config,
-        bool commitDesired,
         MAX31865OperationContext &operation);
     MAX31865Status prepareRegisterWriteCandidate(
         uint8_t address,
@@ -487,8 +486,8 @@ private:
     MAX31865Status readSampleInternal(
         MAX31865Sample &out,
         const MAX31865ReadOptions *options,
-        MAX31865OperationContext &operation,
-        bool requireFresh);
+        MAX31865OperationContext &operation);
+    bool conversionArmed() const;
     void disarmConversion();
     void scheduleFirstResult();
     void updateTimedReadiness(uint32_t nowMs);
@@ -506,20 +505,17 @@ private:
     bool isTrackedFailure(MAX31865Error error) const;
     void recordFaultObservation(const MAX31865FaultStatus &fault);
     MAX31865DriverState derivedDriverState() const;
-    void invalidateObservedState();
+    void enterFault();
     void resetLocalState();
 
     MAX31865Transport _transport;
     MAX31865DeviceConfig _desiredConfig;
     MAX31865RtdConfig _rtdConfig;
-    uint8_t _observedRegisters[max31865_cmd::NUM_REGISTERS];
-    uint8_t _observedValidMask;
     bool _configurationKnown;
     bool _continuous;
     bool _oneShotArmed;
     bool _oneShotCommitPending;
     bool _oneShotCommitUncertain;
-    bool _freshResultArmed;
     bool _readyLatched; // A nominal result is pending, possibly still guarded.
     bool _timedReadinessHalted;
     bool _readGuardActive;

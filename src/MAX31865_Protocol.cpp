@@ -133,15 +133,10 @@ MAX31865Status max31865EncodeReadFrame(
             static_cast<int32_t>(capacity));
     }
 
-    uint8_t frame[max31865_cmd::MAX_FRAME_BYTES] = {};
-    frame[0] = static_cast<uint8_t>(startAddress & max31865_cmd::READ_MASK);
+    tx[0] = static_cast<uint8_t>(startAddress & max31865_cmd::READ_MASK);
     for (size_t index = 1U; index < required; ++index)
     {
-        frame[index] = 0U;
-    }
-    for (size_t index = 0U; index < required; ++index)
-    {
-        tx[index] = frame[index];
+        tx[index] = 0U;
     }
     frameLength = required;
     return MAX31865Status::Ok();

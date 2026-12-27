@@ -1243,7 +1243,7 @@ void handleRegister(size_t argc, char *const argv[])
             reject("register address/value must fit 0..7 and 0..255");
             return;
         }
-        MAX31865Status status = MAX31865Status::Ok();
+        MAX31865Status status;
         if (strcmp(argv[1], "verify") == 0)
         {
             uint8_t readBack = 0U;
@@ -2063,16 +2063,15 @@ void service()
     }
 
     MAX31865Sample sample{};
-    MAX31865Status status = MAX31865Status::Ok();
     if (gJob.kind == JobKind::Stream)
     {
-        status = gContext.device->poll(
+        const MAX31865Status status = gContext.device->poll(
             sample, gJob.operationTimeoutMs);
         recordJobResult(status, sample, "stream");
     }
     else if (gJob.kind == JobKind::Stress)
     {
-        status = gContext.device->readOneShot(
+        const MAX31865Status status = gContext.device->readOneShot(
             sample, gJob.operationTimeoutMs);
         recordJobResult(status, sample, "stress");
     }

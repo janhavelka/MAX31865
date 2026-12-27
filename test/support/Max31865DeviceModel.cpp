@@ -212,11 +212,6 @@ bool Max31865DeviceModel::oneShotActive() const
     return _oneShot;
 }
 
-uint64_t Max31865DeviceModel::timeUs() const
-{
-    return _timeUs;
-}
-
 uint8_t Max31865DeviceModel::registerValue(uint8_t address) const
 {
     return address <= max31865_cmd::REG_LAST ? _registers[address] : 0U;
@@ -476,13 +471,6 @@ void Max31865DeviceModel::startContinuous()
         _conversionDueUs = _timeUs +
             static_cast<uint64_t>(oneShotDurationUs());
     }
-}
-
-void Max31865DeviceModel::stopConversions()
-{
-    _continuous = false;
-    _oneShot = false;
-    _conversionDueUs = 0U;
 }
 
 void Max31865DeviceModel::completeOneConversion()

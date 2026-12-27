@@ -44,7 +44,6 @@ public:
     bool conversionRunning() const;
     bool continuousConversion() const;
     bool oneShotActive() const;
-    uint64_t timeUs() const;
     uint8_t registerValue(uint8_t address) const;
     uint8_t faultLatch() const;
     uint32_t conversionCount() const;
@@ -82,7 +81,6 @@ private:
     void applyPendingConfig();
     void startOneShot();
     void startContinuous();
-    void stopConversions();
     void completeOneConversion();
     void advanceFaultCyclePhase();
     void latchFaultInputs(uint8_t mask);
