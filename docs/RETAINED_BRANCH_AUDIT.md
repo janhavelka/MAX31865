@@ -7,6 +7,16 @@ proposed native integration. [SDK audit](ESP_IDF.md#esp-idf-601-polling-audit)
 
 ## Decision
 
+**Rechecked 2026-12-27.** At `153c3d7` on main and `5263d90` on the port
+branch the count was 23 main-only and four port-only commits. The merge
+base, four dispositions below and identical wrapper still hold. The 5 / 4
+count in the snapshot applies to the October baseline.
+
+| Item | Disposition | Evidence |
+| --- | --- | --- |
+| R1 | Keep the native example archived. | All four host probe cases passed against ESP-IDF 6.0.1. The S3 configuration wait lacks a software deadline. The probe simulates acknowledgement and measures no physical stall. |
+| R2 | Keep hardware acceptance open. | [Testing](TESTING.md) requires reviewed board evidence. A successful serial parse leaves `hil_accepted` false. No board failure was reported. |
+
 The port branch contains four genuinely unmerged commits, but its core
 portability work is already provided by the newer main architecture. Its
 PlatformIO wrapper is byte-identical to main. No important core fix was found
@@ -71,11 +81,11 @@ explicitly labelled historical.
 The old adapter is not a ready-made implementation for R1:
 
 - At the historical tip,
-  `examples/esp_idf/basic/main/Max31865IdfSpi.cpp:32` accepts `timeoutMs` and
+  `examples/esp_idf/basic/main/Max31865IdfSpi.cpp:32–45` accepts `timeoutMs` and
   immediately discards it before `spi_device_polling_transmit`. Thus that code
   does not establish the current finite per-operation callback contract.
   A successful source-contract scan is not timing evidence.
-- Historical `examples/esp_idf/basic/main/main.cpp:45` assigns hardware
+- Historical `examples/esp_idf/basic/main/main.cpp:43` assigns hardware
   `spics_io_num`. Current `MAX31865Transport` requires `setChipSelect` and
   explicitly separates transfer from CS; [ESP-IDF integration](ESP_IDF.md)
   requires disabling automatic CS. Mixing the two owners would be incorrect.

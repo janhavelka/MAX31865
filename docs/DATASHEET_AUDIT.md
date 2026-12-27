@@ -5,15 +5,16 @@
 The implementation was audited against Analog Devices'
 [MAX31865 product page](https://www.analog.com/en/products/max31865.html) and
 [MAX31865 RTD-to-Digital Converter, Rev. 3 (7/15)](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX31865.pdf).
-The official product source was checked again on 2026-08-07 and still served
-Rev. 3 as the current functional data sheet. No separate functional errata was
-listed in the checked official source set.
+On 2026-12-27 the product page still listed Rev. 3. Page and table
+references below use that edition. The implementation review used
+`153c3d7` and the native model. It did not measure hardware timing.
 
 ADI product-information notifications
 [2571B](https://www.analog.com/media/en/pcn/pcn_2571b.pdf) and
 [2571D](https://www.analog.com/media/en/pcn/pcn_2571d.pdf), dated 2026-04-20,
-describe package marking/labeling changes and state no fit, form, function,
-quality, or reliability impact. They do not change the register or timing model.
+describe replacing static-shielding bags with carbon-coated shipping boxes
+for affected reel shipments (p. 1 of each notice). Neither notice changes
+the register or timing model.
 
 The repository retains the audited Rev. 3 PDF and extracted notes under
 `docs/source-pdfs/` and `docs/extracted-md/`. Official online documents remain
@@ -21,11 +22,14 @@ the release-time authority.
 
 ## Register map
 
+The addresses, power-on values and fields agree with Rev. 3, Tables 1–7
+(pp. 13–16) and `include/MAX31865/CommandTable.h`.
+
 | Address | Register | POR | Access/side effect |
 | --- | --- | --- | --- |
 | 00h | CONFIG | 00h | Persistent VBIAS, auto, 3-wire, filter fields plus self-clearing/temporary one-shot, fault-cycle, and fault-clear commands. |
-| 01h | RTD MSB | 00h | Read-only RTD data; reading the RTD pair acknowledges DRDY high. |
-| 02h | RTD LSB/fault | 00h | RTD D7:D1, fault indicator D0; part of DRDY acknowledgement. |
+| 01h | RTD MSB | 00h | Read-only RTD data. Reading this byte can acknowledge DRDY. |
+| 02h | RTD LSB/fault | 00h | RTD D7:D1, fault indicator D0. Reading this byte can also acknowledge DRDY. |
 | 03h | High threshold MSB | FFh | Writable left-shifted 15-bit threshold. |
 | 04h | High threshold LSB | FFh | D7:D1 defined; D0 don't-care. |
 | 05h | Low threshold MSB | 00h | Writable left-shifted 15-bit threshold. |
@@ -37,70 +41,99 @@ three-wire, D3:D2 fault-cycle control, D1 fault clear, and D0 50 Hz selection
 (clear selects 60 Hz). The implementation isolates command bits from the
 persistent desired image and masks threshold D0 during readback verification.
 
-The decoded fault mask is D7 high threshold, D6 low threshold, D5 REFIN high,
-D4 REFIN low, D3 RTDIN low, and D2 protected-input over/undervoltage.
+The decoded fault mask is D7 high threshold, D6 low threshold, D5 REFIN- high,
+D4 REFIN- low, D3 RTDIN- low, and D2 protected-input over/undervoltage.
 
 ## SPI audit
+
+Rev. 3 gives the timing limits on p. 4 and serial protocol on pp. 16–18.
 
 - Address D7 selects write; D6:D0 carry address. Reads leave D7 clear.
 - Bytes are MSB first. Valid timing is mode 1 or mode 3 (CPHA=1).
 - Maximum SCLK is 5 MHz.
 - The audited core applies conservative 1 us guards for the 400 ns CS-to-SCLK
   setup, 100 ns final-SCLK-to-CS hold, and 400 ns CS-high inactive minima.
-- One-shot and fault-cycle commands take effect on CS rising. The core therefore
-  requires explicit CS control and holds a bus lock across the complete frame.
+- CS rising triggers a one-shot (p. 13) and starts the specified automatic
+  fault-cycle timing interval (p. 3). The core controls CS explicitly.
+  When lock callbacks are provided, the core holds the bus lock through
+  frame cleanup.
 
 ## Conversion and settling audit
 
-| Behavior | Audited maximum/requirement |
+Rev. 3 specifies the conversion and automatic-cycle maxima on p. 3.
+Note 5 on p. 4 sets the first continuous duration equal to the one-shot
+duration. Figure 4 and the D3:D2 description (pp. 12, 14) describe the
+manual sequence.
+
+| Behavior | Specification or driver choice |
 | --- | --- |
-| Bias/input settling before conversion | At least 10.5 external RC time constants plus 1 ms. |
+| Bias/input settling | After enabling VBIAS from off, p. 13 requires 10.5 RC plus 1 ms before a one-shot. The driver uses this delay before both conversion modes. |
 | One-shot, 60 Hz notch | 55 ms maximum. |
 | One-shot, 50 Hz notch | 66 ms maximum. |
 | Later continuous period, 60 Hz | 17.6 ms maximum; core rounds conservatively to 18 ms. |
 | Later continuous period, 50 Hz | 21 ms maximum. |
-| Automatic fault cycle | 600 us maximum and only suitable for RC <= 100 us. |
-| Manual step 1 before FORCE- opens | Two internal 100 us phases (200 us). |
-| Manual external settling | At least five RC time constants after FORCE- opens. |
-| Manual step 2 | Two internal comparisons, conservatively 200 us. |
+| Automatic fault cycle | 600 us maximum. The driver requires RC at most 100 us. |
+| Manual step 1 | VBIAS must have settled for at least 5 RC. Figure 4 shows two 100 us delays before FORCE- opens. |
+| Manual external settling | Wait at least 5 RC after FORCE- opens. The driver waits 200 us plus 5 RC after step 1. |
+| Manual step 2 | The driver waits 200 us for the two illustrated delays, then checks D3:D2 for completion within the operation deadline. |
 
-The first continuous result uses the one-shot maximum. Wired DRDY is active low
-and readiness-authoritative; elapsed timing is used only when DRDY is absent.
-After a maximum horizon with no result, FAULT_STATUS D2 is inspected because a
-protected-input voltage condition halts ADC updates beyond those maxima.
-Reading the RTD pair drives DRDY high, so start paths flush old RTD data before
-arming freshness. Settings reads avoid bursting through 01h/02h for the same
-reason.
+The manual 200 us waits follow the flowchart. Rev. 3 gives no separate
+guaranteed maximum for either manual step. See `runManualFaultDetection()`
+and `waitForFaultCycle()` in `src/MAX31865.cpp`.
+
+Wired DRDY is active low. Access to either RTD byte can drive DRDY high
+(p. 4, tDRDYH, and pp. 8, 19). Start paths flush old RTD data and settings
+reads avoid both bytes. The elapsed fallback can count a conversion twice
+in continuous mode. See the [functional audit](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md).
+
+An active voltage fault halts ADC updates. Updates resume when the condition
+ends, while FAULT_STATUS D2 stays latched until cleared (pp. 11, 14, 16).
+The driver's D2 check can therefore report a past halt. A clear D2 alone
+cannot establish that another conversion completed.
 
 ## Scaling and CVD audit
 
-The 15-bit code represents `RRTD / RREF = code / 32768`. Threshold APIs use the
-unshifted 15-bit code and the codec performs the register left shift. The
-default IEC 60751 coefficients are A=3.9083e-3, B=-5.775e-7, and C=-4.18301e-12.
-The default conversion domain is explicitly -200 to +850 degrees C. Forward
+The 15-bit code represents `RRTD / RREF = code / 32768` (p. 15). Raw threshold
+APIs use the unshifted code and the codec performs the register left shift.
+
+`max31865Iec60751Coefficients()` uses the values printed on p. 10 of Rev. 3,
+A=3.9083e-3, B=-5.775e-7, and C=-4.18301e-12.
+[IEC 60751:2022, edition 3](https://webstore.iec.ch/en/publication/63753),
+[clause 4.2](https://standards.iteh.ai/catalog/standards/sist/9f8d6d0e-7670-47db-a6de-211d516528a4/sist-en-iec-60751-2022)
+gives C=-4.183e-12. For a PT100 at -200 degrees C the difference between
+the published formulas is 0.0000024 ohm, less than 0.0002 ADC code with
+400 ohm RREF.
+
+The default conversion domain is -200 to +850 degrees C. Forward
 conversion uses the negative-temperature C term below zero; inverse conversion
 uses fixed-count bisection over a validated monotonic domain.
 
-RREF is validated in the documented recommended 350 ohm to 10 kohm range. The
-RTD R0 remains configurable rather than artificially restricted to PT100/PT1000,
-but the full configured curve must remain below the ADC/RREF representable
-maximum.
+The driver validates RREF against the recommended 350 ohm to 10 kohm range
+(p. 2). It accepts custom positive RTD R0 values. The maximum resistance
+on the validated curve may equal `RREF * 32767 / 32768`. Only values above
+that bound fail the full-scale check.
 
 ## Fault and diagnostic audit
 
 Fresh automatic/manual fault detection clears latched status before starting.
-Cleanup restores and verifies desired normally-off/idle-bias state. A raw
-CONFIG write cannot inject transient command bits; typed operations own their
-timing. `restoreWritableDefaults()` is described as a writable-image restore,
-not reset, because no reset mechanism exists.
+Cleanup attempts to restore and verify the desired normally-off/idle-bias
+state. Failed cleanup puts the driver in `Fault`. A raw CONFIG write cannot
+inject transient command bits. Typed operations own their timing.
+`restoreWritableDefaults()` restores the writable image. The chip has
+power-on reset (p. 3) but no documented RESET pin or software reset command
+(pp. 7–8, 13–18).
 
-`probe()` is read-only. The deliberately destructive communication test uses a
-threshold byte and restores/verifies it. `dumpRegisters()` warns that reading
-RTD data consumes readiness. Threshold comparison is documented as high at or
-above and low at or below; the equality edge should still be confirmed in HIL
-when it matters to system policy.
+`probe()` only reads registers and preserves counters and last-operation
+status. A mismatch or loss of CS control can still put the driver in `Fault`.
+The communication test writes a threshold byte and attempts to restore
+and verify it. `dumpRegisters()` reads RTD data and can consume readiness.
+
+The register text (p. 16) includes equality at both thresholds. Figure 4
+and Tables 10–12 (pp. 12, 22–23) use strict comparisons. The model
+uses inclusive comparisons. Confirm equality on hardware if it matters to
+the application.
 
 For 3-/4-wire hardware, a broken RTDIN+ lead can float ADC+ and produce an
 unpredictable reading that does not reliably trip a threshold. The data sheet
-recommends 10 Mohm from RTDIN+ to BIAS to force a full-scale indication; this is
-a board-level mitigation, not something software can synthesize.
+recommends 10 Mohm from RTDIN+ to BIAS to force a full-scale indication
+(p. 21). This mitigation needs board-level validation.

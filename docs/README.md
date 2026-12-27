@@ -13,12 +13,17 @@
 - [Known limitations](KNOWN_LIMITATIONS.md)
 - [Repository contract](repository-contract.md)
 
-## Design records
+## Audit findings
 
-The ESP-IDF 6.0.1 polling audit found that an ESP32-S3 transfer can wait
-before its first clock edge. The review records why the proposed native
-adapter and diagnostic application remain unimplemented.
-[Retained branch review](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) · [Archived native integration proposal](https://github.com/janhavelka/MAX31865/blob/main/docs/archive/native-esp-idf/README.md)
+The 2026-12-27 review of `153c3d7` retained **one open driver defect**.
+
+| Finding | Disposition | Evidence |
+| --- | --- | --- |
+| [Functional finding 1](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md) | Confirmed, medium severity | Continuous polling without DRDY published one conversion twice in the native model at both filter settings. |
+| [Retained port](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) | No cherry-pick | The four unique commits cover superseded interfaces, an archived example and an identical wrapper. |
+| [R1 and the ESP-IDF polling audit](ESP_IDF.md#esp-idf-601-polling-audit) | Integration constraint | ESP-IDF 6.0.1 on S3 can wait before clocking. The [proposed example](https://github.com/janhavelka/MAX31865/blob/main/docs/archive/native-esp-idf/README.md) is outside the shipped core. |
+| [R2 and hardware acceptance](TESTING.md) | Evidence pending | The required board matrix has no committed acceptance evidence. |
+| [Data-sheet audit](DATASHEET_AUDIT.md) | Documentation corrections | Register mappings and conversion maxima stand. The review distinguishes driver timing choices from specified limits and identifies the source of the default coefficients. |
 
 ## Source references
 

@@ -36,9 +36,10 @@ application owns retry and recovery. Use a yielding delay for `sleepMs` and
 a bounded microsecond delay for `delayUs`.
 
 For a shared SPI host, all device clients must use the same application arbiter.
-The core's lock callbacks receive remaining operation budget and surround the
-entire CS/frame transaction. They do not replace an instance mutex when
-multiple tasks call one `MAX31865` object.
+The core passes the remaining operation budget to `lockBus` and holds a
+successful lock through frame cleanup. `unlockBus` takes only the user
+context. Multiple tasks calling one `MAX31865` object also need instance
+serialization.
 
 The root component metadata compiles only the neutral core/protocol sources and
 public headers. An application component that includes ESP-IDF SPI/GPIO APIs

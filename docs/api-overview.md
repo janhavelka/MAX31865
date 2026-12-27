@@ -78,8 +78,8 @@ Use `max31865DefaultBeginConfig()` and replace every board-specific value:
 
 The default RTD is IEC 60751 PT100 with 400 ohm RREF and a -200 to +850 degree C
 domain. PT1000 typically uses a 4 kohm RREF. Custom positive R0 is supported;
-the configured curve must be finite, strictly increasing in its domain, and fit
-below the representable `32767/32768 * RREF` limit. The recommended RREF range
+the configured curve must be finite, strictly increasing in its domain, and
+stay at or below `32767/32768 * RREF`. The recommended RREF range
 validated by the driver is 350 ohm to 10 kohm.
 
 Typed configuration operations are Ready-only. A partial or ambiguous write
@@ -101,9 +101,10 @@ result uses the one-shot maximum; later periods use the continuous maximum.
 
 `tick(nowMs)` performs only elapsed-time readiness/overrun bookkeeping and no
 callback. Without DRDY it must be serviced at least once per signed modulo
-half-range (less than 2^31 ms, about 24.9 days). `poll(out)` checks readiness
-once and returns `NoData` without a transport-failure penalty when no fresh
-result exists. `readSingle()` waits for an already armed conversion; with
+half-range (less than 2^31 ms, about 24.9 days). The `poll(out)` contract
+requires one readiness check and a fresh conversion on success. If no fresh
+result exists, it should return `NoData` without a transport-failure penalty.
+`readSingle()` waits for an already armed conversion. With
 `timeoutMs == 0` it performs exactly one readiness check, never sleeps, and
 returns `NoData` if the result is not already available.
 `readOneShot()` triggers, waits, reads, and restores the desired idle VBIAS
@@ -111,10 +112,12 @@ state under one whole-operation deadline.
 
 With a DRDY capability, the active-low pin is readiness-authoritative. A high
 level remains not ready after the maximum; the driver does not replace it with
-an elapsed guess. At/after that horizon it may read FAULT_STATUS once to expose
-a D2 ADC halt before a bounded wait otherwise returns `DrdyTimeout`. Without
-DRDY, the documented maximum plus a 1 ms clock-quantization guard and a D2
-status check form the readiness proof.
+an elapsed guess. At or after that horizon, a FAULT_STATUS read can identify
+a latched D2 voltage fault. Otherwise a bounded wait can return `DrdyTimeout`.
+Without DRDY, the first deadline uses the conversion maximum plus a 1 ms
+clock guard. Later continuous deadlines follow a fixed schedule. A late
+read can consume a result that the next deadline counts again, even with
+D2 clear. See [known limitations](KNOWN_LIMITATIONS.md).
 
 `readSample()` deliberately reads the buffered RTD registers immediately. It
 can therefore return an older value while Ready and is rejected during an

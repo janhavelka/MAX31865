@@ -8,9 +8,10 @@ was checked on 2026-08-07 and still served the
 as the current functional specification. No separate functional errata was
 listed in the checked official source set. ADI notifications
 [2571B](https://www.analog.com/media/en/pcn/pcn_2571b.pdf) and
-[2571D](https://www.analog.com/media/en/pcn/pcn_2571d.pdf) describe 2026 package
-marking/labeling changes with no fit, form, function, quality, or reliability
-impact. See `docs/DATASHEET_AUDIT.md` for the implementation audit.
+[2571D](https://www.analog.com/media/en/pcn/pcn_2571d.pdf) describe the 2026
+change to carbon-coated shipping boxes for affected reels (p. 1 of each
+notice). Neither changes device operation. See `docs/DATASHEET_AUDIT.md`
+for the implementation audit.
 
 ## Source Set
 
