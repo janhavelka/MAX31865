@@ -60,8 +60,8 @@ publication is explicitly authorized.
   ordinary not-ready results remain health-neutral while transport/device
   failures use one common tracked path.
 - Fresh-result handling now distinguishes buffered data from a newly armed
-  conversion, uses wired DRDY exclusively when present, and phase-locks the
-  no-DRDY continuous cadence.
+  conversion and uses wired DRDY exclusively when present. Without DRDY,
+  elapsed overrun estimates follow the original conversion schedule.
 - Split and composite one-shot reads restore the configured idle VBIAS image
   before reporting `Ready`; ambiguous CS/transfer outcomes require bounded
   quarantine and explicit recovery.
@@ -70,6 +70,12 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- Prevented continuous polling without DRDY from publishing a conversion
+  twice after a late read. The first wait remains 56/67 ms at 60/50 Hz.
+  Consuming an RTD frame, including an immediate read, starts a 19/22 ms
+  guard. This may skip early conversions. Overrun estimates keep their
+  original cadence. A consumed voltage-fault frame no longer masks D2
+  rechecks.
 - Managed SPI sessions now enforce the whole-operation deadline before and
   after lock, CS, transfer, timing, and unlock boundaries; an already-uncertain
   CS is driven high while the shared bus is still owned even when lock
@@ -91,8 +97,8 @@ publication is explicitly authorized.
   verification.
 - Starting a conversion first acknowledges stale RTD data and proves wired
   DRDY returned high, preventing an old low level from satisfying a new start.
-- First continuous conversion uses the one-shot maximum; subsequent periods use
-  the documented continuous cadence.
+- The first continuous conversion uses the one-shot maximum. Later reads
+  use the continuous period with a separate guard when DRDY is absent.
 - Cleanup preserves the primary failure, performs only a finite zero-wait
   safety sequence after deadline expiry, commits caller outputs and sample
   timestamps only after a successful required restore, and retains timeout

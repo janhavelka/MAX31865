@@ -78,7 +78,9 @@ public:
      * @brief Advance only elapsed-time readiness/overrun bookkeeping.
      * @param nowMs Caller timestamp on the same modulo-2^32 timebase as the
      * transport clock. This method performs no callback and never reads DRDY.
-     * @note When DRDY is absent, call at least once per signed half-range
+     * @note Overruns estimate missed nominal periods. A nominal deadline
+     * alone cannot prove freshness after a late continuous read.
+     * When DRDY is absent, call at least once per signed half-range
      * (less than 2^31 ms, about 24.9 days) so modulo target ordering remains
      * unambiguous.
      */
@@ -135,7 +137,13 @@ public:
 
     /** @name Bounded conversion control. */
     /** @{ */
-    /** @brief Enable VBIAS, settle, flush stale DRDY, and start auto conversion. */
+    /**
+     * @brief Enable VBIAS, settle, flush stale DRDY, and start auto conversion.
+     * @note Without DRDY, the first result needs 56 ms at 60 Hz or 67 ms at
+     * 50 Hz. Each consumed RTD frame delays fresh reads by at least 19 or
+     * 22 ms respectively, including a 1 ms clock guard. Some conversions
+     * may be skipped. Wired DRDY remains authoritative when available.
+     */
     MAX31865Status startContinuous(uint32_t timeoutMs);
     /** @brief Enable/settle VBIAS, flush stale DRDY, and trigger one one-shot. */
     MAX31865Status triggerSingleConversion(uint32_t timeoutMs);
@@ -184,8 +192,9 @@ public:
         const MAX31865ReadOptions *options = nullptr);
     /**
      * @brief Read RTD registers immediately without a freshness check.
-     * @warning In Ready this can return the buffered previous conversion. It is
-     * legal while Converting only for continuous mode, never an armed one-shot.
+     * @warning This can return the previous conversion. It is legal while
+     * Converting only for continuous mode. Without DRDY, consuming a frame
+     * restarts the delay for subsequent fresh reads even if its code repeats.
      */
     MAX31865Status readSample(
         MAX31865Sample &out,
@@ -478,6 +487,8 @@ private:
         const MAX31865ReadOptions *options,
         MAX31865OperationContext &operation,
         bool requireFresh);
+    void disarmConversion();
+    void scheduleFirstResult();
     void updateTimedReadiness(uint32_t nowMs);
     void commitSample(MAX31865Sample &out, MAX31865Sample &candidate);
 
@@ -505,10 +516,11 @@ private:
     bool _oneShotCommitPending;
     bool _oneShotCommitUncertain;
     bool _freshResultArmed;
-    bool _readyLatched;
+    bool _readyLatched; // A nominal result is pending, possibly still guarded.
     bool _timedReadinessHalted;
+    bool _readGuardActive;
     bool _chipSelectUncertain;
-    uint32_t _conversionStartMs;
+    uint32_t _readGuardUntilMs;
     uint32_t _nextReadyMs;
     uint32_t _defaultOperationTimeoutMs;
     MAX31865State _state;

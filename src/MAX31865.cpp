@@ -559,16 +559,8 @@ void MAX31865::resetLocalState()
     memset(_observedRegisters, 0, sizeof(_observedRegisters));
     _observedValidMask = 0U;
     _configurationKnown = false;
-    _continuous = false;
-    _oneShotArmed = false;
-    _oneShotCommitPending = false;
-    _oneShotCommitUncertain = false;
-    _freshResultArmed = false;
-    _readyLatched = false;
-    _timedReadinessHalted = false;
+    disarmConversion();
     _chipSelectUncertain = false;
-    _conversionStartMs = 0U;
-    _nextReadyMs = 0U;
     _defaultOperationTimeoutMs = kDefaultOperationTimeoutMs;
     _state = MAX31865State::Uninitialized;
     _lastOperation = MAX31865Status::Ok();
@@ -966,11 +958,8 @@ MAX31865Status MAX31865::synchronizeChipSelect(
             // This is the first proven rising edge after an ambiguous D5 frame.
             // The transfer may or may not have delivered the command, so retain
             // the uncertainty but restart the conservative completion horizon.
-            _conversionStartMs = _transport.nowMs(_transport.user);
-            _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-                kDeadlineClockQuantizationGuardMs;
+            scheduleFirstResult();
             _oneShotCommitPending = false;
-            _timedReadinessHalted = false;
         }
         _transport.delayUs(
             _transport.user, max31865_cmd::CS_INACTIVE_DELAY_US);
@@ -1466,13 +1455,7 @@ MAX31865Status MAX31865::applyConfigurationInternal(
         _desiredConfig = config;
     }
 
-    _continuous = false;
-    _oneShotArmed = false;
-    _oneShotCommitPending = false;
-    _oneShotCommitUncertain = false;
-    _freshResultArmed = false;
-    _readyLatched = false;
-    _timedReadinessHalted = false;
+    disarmConversion();
     _state = MAX31865State::Ready;
     return MAX31865Status::Ok();
 }
@@ -1818,8 +1801,37 @@ MAX31865Status MAX31865::setOfflineThreshold(uint8_t threshold)
     return status;
 }
 
+void MAX31865::disarmConversion()
+{
+    _continuous = false;
+    _oneShotArmed = false;
+    _oneShotCommitPending = false;
+    _oneShotCommitUncertain = false;
+    _freshResultArmed = false;
+    _readyLatched = false;
+    _timedReadinessHalted = false;
+    _readGuardActive = false;
+    _readGuardUntilMs = 0U;
+    _nextReadyMs = 0U;
+}
+
+void MAX31865::scheduleFirstResult()
+{
+    _readyLatched = false;
+    _timedReadinessHalted = false;
+    _readGuardActive = false;
+    _nextReadyMs = _transport.nowMs(_transport.user) +
+        singleConversionTimeMs() + kDeadlineClockQuantizationGuardMs;
+}
+
 void MAX31865::updateTimedReadiness(uint32_t nowMs)
 {
+    // A pending nominal result can become eligible between cadence edges.
+    // Retire the guard once so later clock wrap cannot hide an unread result.
+    if (_readGuardActive && timeReached(nowMs, _readGuardUntilMs))
+    {
+        _readGuardActive = false;
+    }
     if (_timedReadinessHalted || !_freshResultArmed ||
         (!_continuous && !_oneShotArmed) ||
         !timeReached(nowMs, _nextReadyMs))
@@ -1978,7 +1990,8 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
     const bool baselineFreshResultArmed = _freshResultArmed;
     const bool baselineReadyLatched = _readyLatched;
     const bool baselineTimedReadinessHalted = _timedReadinessHalted;
-    const uint32_t baselineConversionStartMs = _conversionStartMs;
+    const bool baselineReadGuardActive = _readGuardActive;
+    const uint32_t baselineReadGuardUntilMs = _readGuardUntilMs;
     const uint32_t baselineNextReadyMs = _nextReadyMs;
     const uint8_t baselineObservedValidMask = _observedValidMask;
     uint8_t baselineObserved[max31865_cmd::NUM_REGISTERS]{};
@@ -2011,13 +2024,7 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
     if (status.ok())
     {
         _state = MAX31865State::Ready;
-        _continuous = false;
-        _oneShotArmed = false;
-        _oneShotCommitPending = false;
-        _oneShotCommitUncertain = false;
-        _freshResultArmed = false;
-        _readyLatched = false;
-        _timedReadinessHalted = false;
+        disarmConversion();
         _configurationKnown = true;
     }
     else
@@ -2048,7 +2055,8 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
             _freshResultArmed = baselineFreshResultArmed;
             _readyLatched = baselineReadyLatched;
             _timedReadinessHalted = baselineTimedReadinessHalted;
-            _conversionStartMs = baselineConversionStartMs;
+            _readGuardActive = baselineReadGuardActive;
+            _readGuardUntilMs = baselineReadGuardUntilMs;
             _nextReadyMs = baselineNextReadyMs;
             _observedValidMask = baselineObservedValidMask;
             memcpy(
@@ -2294,6 +2302,11 @@ MAX31865Status MAX31865::readFaultStatusInternal(
     const MAX31865FaultStatus candidate = decodeFaultStatus(raw);
     _hasLastFaultStatus = true;
     _lastFaultStatus = candidate.raw;
+    if (_continuous && !_transport.capabilities.hasDrdy &&
+        candidate.overUnderVoltage)
+    {
+        _timedReadinessHalted = true;
+    }
     if (countObservation)
     {
         recordFaultObservation(candidate);
@@ -2367,11 +2380,7 @@ MAX31865Status MAX31865::resolveFaultCycleInternal(
         _oneShotCommitPending = false;
         _oneShotCommitUncertain = true;
         _freshResultArmed = true;
-        _readyLatched = false;
-        _timedReadinessHalted = false;
-        _conversionStartMs = _transport.nowMs(_transport.user);
-        _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-            kDeadlineClockQuantizationGuardMs;
+        scheduleFirstResult();
         status = stopInternal(operation);
         if (!status.ok())
         {
@@ -2622,7 +2631,9 @@ MAX31865Status MAX31865::dataReadyInternal(
     {
         return timeoutStatus(MAX31865Error::OperationTimeout, operation);
     }
-    if (!_readyLatched)
+    // A consumed fault frame clears the latch. A known D2 halt must
+    // still be checked so an observed clear can restart the full horizon.
+    if (!wasTimedHalted && (!_readyLatched || _readGuardActive))
     {
         out = false;
         return MAX31865Status::Ok();
@@ -2655,11 +2666,7 @@ MAX31865Status MAX31865::dataReadyInternal(
     {
         // The ADC may only just have resumed after a D2 condition/clear. The
         // old nominal latch is stale; require a fresh guarded full horizon.
-        _timedReadinessHalted = false;
-        _readyLatched = false;
-        _conversionStartMs = _transport.nowMs(_transport.user);
-        _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-            kDeadlineClockQuantizationGuardMs;
+        scheduleFirstResult();
         out = false;
         return deadlineExpired(operation)
             ? timeoutStatus(MAX31865Error::OperationTimeout, operation)
@@ -2744,11 +2751,7 @@ MAX31865Status MAX31865::startContinuousInternal(
     _oneShotCommitPending = false;
     _oneShotCommitUncertain = false;
     _freshResultArmed = true;
-    _readyLatched = false;
-    _timedReadinessHalted = false;
-    _conversionStartMs = _transport.nowMs(_transport.user);
-    _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-        kDeadlineClockQuantizationGuardMs;
+    scheduleFirstResult();
     _state = MAX31865State::Converting;
     if (deadlineExpired(operation))
     {
@@ -2798,11 +2801,7 @@ MAX31865Status MAX31865::triggerSingleInternal(
             _oneShotCommitPending = operation.lastDeassertUnknown;
             _oneShotCommitUncertain = !operation.lastTransferApplied;
             _freshResultArmed = true;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
-            _conversionStartMs = _transport.nowMs(_transport.user);
-            _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-                kDeadlineClockQuantizationGuardMs;
+            scheduleFirstResult();
             _state = MAX31865State::Converting;
         }
     }
@@ -2818,11 +2817,7 @@ MAX31865Status MAX31865::triggerSingleInternal(
     _oneShotCommitPending = false;
     _oneShotCommitUncertain = false;
     _freshResultArmed = true;
-    _readyLatched = false;
-    _timedReadinessHalted = false;
-    _conversionStartMs = _transport.nowMs(_transport.user);
-    _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-        kDeadlineClockQuantizationGuardMs;
+    scheduleFirstResult();
     _state = MAX31865State::Converting;
     if (deadlineExpired(operation))
     {
@@ -2956,12 +2951,7 @@ MAX31865Status MAX31865::stopInternal(
                         "voltage fault still halts the uncertain one-shot",
                         rawFault);
                 }
-                _conversionStartMs = _transport.nowMs(_transport.user);
-                _nextReadyMs =
-                    _conversionStartMs + singleConversionTimeMs() +
-                    kDeadlineClockQuantizationGuardMs;
-                _readyLatched = false;
-                _timedReadinessHalted = false;
+                scheduleFirstResult();
                 if (deadlineExpired(operation))
                 {
                     return timeoutStatus(
@@ -2972,12 +2962,7 @@ MAX31865Status MAX31865::stopInternal(
 
             if (wasTimedHalted)
             {
-                _conversionStartMs = _transport.nowMs(_transport.user);
-                _nextReadyMs =
-                    _conversionStartMs + singleConversionTimeMs() +
-                    kDeadlineClockQuantizationGuardMs;
-                _readyLatched = false;
-                _timedReadinessHalted = false;
+                scheduleFirstResult();
                 if (deadlineExpired(operation))
                 {
                     return timeoutStatus(
@@ -2996,12 +2981,7 @@ MAX31865Status MAX31865::stopInternal(
             // high DRDY proves the uncertain command did not produce a result;
             // without DRDY either no command or a completed result is safe to
             // discard. Never publish data from this uncertain path.
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = false;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
+            disarmConversion();
             break;
         }
 
@@ -3043,11 +3023,7 @@ MAX31865Status MAX31865::stopInternal(
                     "voltage fault still halts the armed one-shot",
                     rawFault);
             }
-            _conversionStartMs = _transport.nowMs(_transport.user);
-            _nextReadyMs = _conversionStartMs + singleConversionTimeMs() +
-                kDeadlineClockQuantizationGuardMs;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
+            scheduleFirstResult();
             if (deadlineExpired(operation))
             {
                 return timeoutStatus(
@@ -3074,12 +3050,7 @@ MAX31865Status MAX31865::stopInternal(
                 // freshness back to its pre-stop snapshot after this point.
                 operation.unsafeStateObserved = true;
             }
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = false;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
+            disarmConversion();
             if (!status.ok())
             {
                 _state = MAX31865State::Fault;
@@ -3104,13 +3075,7 @@ MAX31865Status MAX31865::stopInternal(
     {
         return status;
     }
-    _continuous = false;
-    _oneShotArmed = false;
-    _oneShotCommitPending = false;
-    _oneShotCommitUncertain = false;
-    _freshResultArmed = false;
-    _readyLatched = false;
-    _timedReadinessHalted = false;
+    disarmConversion();
     _state = _configurationKnown
         ? MAX31865State::Ready
         : MAX31865State::Fault;
@@ -3361,18 +3326,18 @@ MAX31865Status MAX31865::readSampleInternal(
                 // Advance cadence/overrun bookkeeping before clearing the
                 // latch represented by the buffered result just consumed.
                 updateTimedReadiness(now);
+                // The next nominal edge can refer to this same conversion.
+                // Bound freshness from consumption, keeping the phase intact.
+                _readGuardUntilMs = now + continuousConversionTimeMs() +
+                    kDeadlineClockQuantizationGuardMs;
+                _readGuardActive = true;
             }
-            _readyLatched = false;
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = true;
-            _timedReadinessHalted = false;
-            if (_transport.capabilities.hasDrdy)
+            else
             {
-                _conversionStartMs = now;
+                _timedReadinessHalted = false;
                 _nextReadyMs = now + continuousConversionTimeMs();
             }
+            _readyLatched = false;
             if (_configurationKnown && _state != MAX31865State::Fault)
             {
                 _state = MAX31865State::Converting;
@@ -3380,12 +3345,7 @@ MAX31865Status MAX31865::readSampleInternal(
         }
         else
         {
-            _readyLatched = false;
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = false;
-            _timedReadinessHalted = false;
+            disarmConversion();
             if (_configurationKnown && _state != MAX31865State::Fault)
             {
                 _state = MAX31865State::Ready;
@@ -3415,13 +3375,7 @@ MAX31865Status MAX31865::readSampleInternal(
             // A failed transfer may have reached the device. Freshness is now
             // ambiguous, so require explicit recovery instead of risking a
             // stale one-shot result.
-            _continuous = false;
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = false;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
+            disarmConversion();
             _state = MAX31865State::Fault;
             invalidateObservedState();
         }
@@ -3440,7 +3394,8 @@ MAX31865Status MAX31865::readSampleInternal(
     {
         saturatingIncrement(_sampleFrameFailureCount);
         saturatingIncrement(_droppedSampleCount);
-        return status;
+        const MAX31865Status consumption = consumeConversion();
+        return consumption.ok() ? status : consumption;
     }
     candidate.flags = MAX31865_SAMPLE_FLAG_FRAME_VALID;
     if (_transport.nowUs != nullptr)
@@ -3922,13 +3877,7 @@ MAX31865Status MAX31865::runAutomaticFaultDetection(
         if (cleanup.ok())
         {
             _state = MAX31865State::Ready;
-            _continuous = false;
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = false;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
+            disarmConversion();
         }
         else
         {
@@ -4081,13 +4030,7 @@ MAX31865Status MAX31865::runManualFaultDetection(
         if (cleanup.ok())
         {
             _state = MAX31865State::Ready;
-            _continuous = false;
-            _oneShotArmed = false;
-            _oneShotCommitPending = false;
-            _oneShotCommitUncertain = false;
-            _freshResultArmed = false;
-            _readyLatched = false;
-            _timedReadinessHalted = false;
+            disarmConversion();
         }
         else
         {

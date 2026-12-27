@@ -15,11 +15,11 @@
   ADC halt from ordinary not-ready state.
 - Without DRDY, service `tick()`/readiness at least once per 2^31 ms (about
   24.9 days); longer modulo-clock gaps make past/future target ordering
-  ambiguous. The first deadline includes a 1 ms quantization guard.
-  In continuous mode, a late read just before the next scheduled deadline
-  can let a second poll publish the same conversion. Use wired DRDY when
-  each successful poll must represent a distinct conversion.
-  [Reproduction and controls](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md)
+  ambiguous. At 60/50 Hz, allow 56/67 ms for the first conversion and
+  19/22 ms after each consumed continuous frame, including an immediate
+  read. These guarded delays can skip early conversions. Overruns are
+  estimates based on nominal periods. Use wired DRDY to react as soon as
+  the converter reports a result. [Sampling freshness](ARCHITECTURE.md#sampling-freshness)
 - Protected-input D2 faults halt ADC conversion updates, so 55/66 ms is not an
   absolute stop/readiness bound while that physical condition persists.
 - Reading RTD registers 01h/02h acknowledges DRDY high. Raw reads and

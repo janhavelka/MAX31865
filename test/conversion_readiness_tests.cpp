@@ -229,28 +229,181 @@ bool continuousTickAccountsForAllElapsedOverruns()
     return true;
 }
 
-bool lateElapsedReadPreservesContinuousCadence()
+struct ContinuousFixture final : DriverFixture
 {
-    DriverFixture fixture(false);
-    CHECK(fixture.begin().ok());
-    CHECK(fixture.scripted.device().enqueueSample(8000U));
-    CHECK(fixture.scripted.device().enqueueSample(8100U));
-    CHECK(fixture.scripted.device().enqueueSample(8200U));
-    CHECK(fixture.scripted.device().enqueueSample(8300U));
-    CHECK(fixture.driver.startContinuous(100U).ok());
-    fixture.scripted.advanceTimeMs(100U);
-    MAX31865Sample sample{};
-    CHECK(fixture.driver.poll(sample).ok());
-    CHECK_EQ(2U, fixture.driver.health().overrunCount);
+    uint32_t startMs = 0U;
 
-    bool ready = true;
-    CHECK(fixture.driver.dataReady(ready).ok());
-    CHECK(!ready);
-    fixture.scripted.advanceTimeMs(10U);
-    CHECK(fixture.driver.dataReady(ready).ok());
-    CHECK(ready);
+    explicit ContinuousFixture(bool hasDrdy = false) : DriverFixture(hasDrdy) {}
+
+    bool start(MAX31865Filter filter = MAX31865Filter::Hz60,
+               uint16_t thirdCode = 8200U)
+    {
+        config.initialDeviceConfig.filter = filter;
+        CHECK(begin().ok());
+        CHECK(scripted.device().enqueueSample(8000U));
+        CHECK(scripted.device().enqueueSample(8100U));
+        CHECK(scripted.device().enqueueSample(thirdCode));
+        CHECK(driver.startContinuous(100U).ok());
+        startMs = scripted.nowMs();
+        return true;
+    }
+
+    // Include time already spent in the preceding driver calls.
+    bool advanceTo(uint32_t elapsedMs, bool tick = false)
+    {
+        const uint32_t now = scripted.nowMs() - startMs;
+        CHECK(now <= elapsedMs);
+        scripted.advanceTimeMs(elapsedMs - now);
+        CHECK_EQ(startMs + elapsedMs, scripted.nowMs());
+        if (tick)
+        {
+            const uint32_t clockCalls = scripted.nowMsCallCount();
+            const size_t events = scripted.eventCount();
+            driver.tick(startMs + elapsedMs);
+            CHECK_EQ(clockCalls, scripted.nowMsCallCount());
+            CHECK_EQ(events, scripted.eventCount());
+        }
+        return true;
+    }
+
+    bool checkGuarded()
+    {
+        const auto before = driver.health();
+        const auto acknowledgements = scripted.device().rtdReadAcknowledgeCount();
+        const auto sleeps = scripted.matchingEventCount(EventKind::SleepMs);
+        bool ready = true;
+        CHECK(driver.dataReady(ready).ok());
+        CHECK(!ready);
+        CHECK_EQ(before.noDataCount, driver.health().noDataCount);
+
+        MAX31865Sample sample{};
+        memset(&sample, 0xA5, sizeof(sample));
+        unsigned char sentinel[sizeof(sample)];
+        memcpy(sentinel, &sample, sizeof(sample));
+        CHECK_EQ(MAX31865Error::NoData, driver.poll(sample).code);
+        CHECK(memcmp(&sample, sentinel, sizeof(sample)) == 0);
+        CHECK_EQ(before.noDataCount + 1U, driver.health().noDataCount);
+        CHECK_EQ(MAX31865Error::NoData, driver.readSingle(sample, 0U).code);
+        CHECK(memcmp(&sample, sentinel, sizeof(sample)) == 0);
+
+        const auto after = driver.health();
+        CHECK_EQ(before.noDataCount + 2U, after.noDataCount);
+        CHECK_EQ(before.hasLastSampleTimestamp, after.hasLastSampleTimestamp);
+        CHECK_EQ(before.lastSampleTimestampUs, after.lastSampleTimestampUs);
+        CHECK_EQ(before.sampleFrameAttemptCount, after.sampleFrameAttemptCount);
+        CHECK_EQ(before.sampleFrameSuccessCount, after.sampleFrameSuccessCount);
+        CHECK_EQ(before.sampleFrameFailureCount, after.sampleFrameFailureCount);
+        CHECK_EQ(before.droppedSampleCount, after.droppedSampleCount);
+        CHECK_EQ(before.trackedFailureCount, after.trackedFailureCount);
+        CHECK_EQ(before.consecutiveFailures, after.consecutiveFailures);
+        CHECK_EQ(acknowledgements, scripted.device().rtdReadAcknowledgeCount());
+        CHECK_EQ(sleeps, scripted.matchingEventCount(EventKind::SleepMs));
+        return true;
+    }
+};
+
+bool lateReadTrace(MAX31865Filter filter, bool tick, bool immediate)
+{
+    const uint32_t first = filter == MAX31865Filter::Hz60 ? 73U : 87U;
+    const uint32_t next = filter == MAX31865Filter::Hz60 ? 92U : 109U;
+    ContinuousFixture fixture;
+    CHECK(fixture.start(filter));
+    auto &device = fixture.scripted.device();
+    MAX31865Sample sample{};
+    CHECK(fixture.advanceTo(first, tick));
+    const auto status = immediate ? fixture.driver.readSample(sample)
+                                  : fixture.driver.poll(sample);
+    CHECK(status.ok());
+    CHECK_EQ(8100U, sample.rawCode);
+    CHECK_EQ(1U, sample.sampleCounter);
+    CHECK_EQ(2U, device.conversionCount());
+    CHECK(fixture.advanceTo(first + 1U, tick));
+    CHECK(fixture.checkGuarded());
+    CHECK_EQ(2U, device.conversionCount());
+    CHECK(fixture.advanceTo(next - 1U, tick));
+    CHECK(fixture.checkGuarded());
+    CHECK_EQ(3U, device.conversionCount());
+    CHECK(fixture.advanceTo(next, tick));
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(8200U, sample.rawCode);
+    CHECK_EQ(2U, sample.sampleCounter);
+    CHECK_EQ(3U, device.conversionCount());
     CHECK(fixture.driver.stop(20U).ok());
     return true;
+}
+
+template<MAX31865Filter filter>
+bool latePollCannotRepublishConversion()
+{
+    const bool options[] = {false, true};
+    for (bool tick : options)
+    {
+        for (bool immediate : options)
+        {
+            CHECK(lateReadTrace(filter, tick, immediate));
+        }
+    }
+
+    // Wired DRDY can prove a new result one millisecond before the guard.
+    const uint32_t first = filter == MAX31865Filter::Hz60 ? 73U : 87U;
+    const uint32_t next = filter == MAX31865Filter::Hz60 ? 91U : 108U;
+    ContinuousFixture wired(true);
+    CHECK(wired.start(filter));
+    CHECK(wired.advanceTo(first));
+    MAX31865Sample sample{};
+    CHECK(wired.driver.poll(sample).ok());
+    CHECK_EQ(8100U, sample.rawCode);
+    CHECK(wired.advanceTo(first + 1U));
+    CHECK(wired.checkGuarded());
+    CHECK(wired.advanceTo(next));
+    CHECK(wired.driver.poll(sample).ok());
+    CHECK_EQ(8200U, sample.rawCode);
+    CHECK_EQ(2U, sample.sampleCounter);
+    CHECK(wired.driver.stop(20U).ok());
+    return true;
+}
+
+bool checkLateElapsedCadence(bool immediate)
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.scripted.device().enqueueSample(8300U));
+    CHECK(fixture.advanceTo(100U));
+    MAX31865Sample sample{};
+    const auto status = immediate ? fixture.driver.readSample(sample)
+                                  : fixture.driver.poll(sample);
+    CHECK(status.ok());
+    CHECK_EQ(8200U, sample.rawCode);
+    CHECK_EQ(2U, fixture.driver.health().overrunCount);
+    CHECK(fixture.checkGuarded());
+
+    // The 110 ms cadence edge is pending until 119 ms. No second edge needed.
+    CHECK(fixture.advanceTo(109U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(110U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(118U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(119U));
+    bool ready = false;
+    CHECK(fixture.driver.dataReady(ready).ok());
+    CHECK(ready);
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(8300U, sample.rawCode);
+    CHECK_EQ(2U, sample.sampleCounter);
+    CHECK_EQ(2U, fixture.driver.health().overrunCount);
+    // The next two nominal edges are 128 and 146, independent of both reads.
+    CHECK(fixture.advanceTo(146U, true));
+    CHECK_EQ(3U, fixture.driver.health().overrunCount);
+    CHECK(fixture.advanceTo(146U, true));
+    CHECK_EQ(3U, fixture.driver.health().overrunCount);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
+
+bool lateElapsedReadPreservesContinuousCadence()
+{
+    return checkLateElapsedCadence(false);
 }
 
 bool gpioFailurePreservesReadinessOutputAndIsTracked()
@@ -565,38 +718,299 @@ bool faultedFrameCommitsOnlyFrameAndFaultFields()
 
 bool immediateContinuousReadDoesNotRelatchConsumedElapsedSample()
 {
-    DriverFixture fixture(false);
-    CHECK(fixture.begin().ok());
-    CHECK(fixture.scripted.device().enqueueSample(8000U));
-    CHECK(fixture.scripted.device().enqueueSample(8100U));
-    CHECK(fixture.scripted.device().enqueueSample(8200U));
-    CHECK(fixture.scripted.device().enqueueSample(8300U));
-    CHECK(fixture.driver.startContinuous(100U).ok());
-    const uint32_t startMs = fixture.scripted.nowMs();
+    return checkLateElapsedCadence(true);
+}
 
-    // Skip several device cadences without first calling tick()/dataReady().
-    fixture.scripted.advanceTimeMs(100U);
+bool immediateReadMustRespectBothDeadlines()
+{
+    const MAX31865Filter filters[] = {MAX31865Filter::Hz60, MAX31865Filter::Hz50};
+    for (const auto filter : filters)
+    {
+        ContinuousFixture fixture;
+        CHECK(fixture.start(filter));
+        const uint32_t first = filter == MAX31865Filter::Hz60 ? 55U : 66U;
+        const uint32_t second = filter == MAX31865Filter::Hz60 ? 73U : 87U;
+        MAX31865Sample sample{};
+
+        // A read of old buffered data cannot accelerate the first conversion.
+        fixture.scripted.device().forceReadySample(7900U);
+        CHECK(fixture.driver.readSample(sample).ok());
+        CHECK_EQ(7900U, sample.rawCode);
+        CHECK(fixture.advanceTo(first));
+        CHECK(fixture.checkGuarded());
+
+        // An immediate read just before the first horizon consumes result 1.
+        CHECK(fixture.driver.readSample(sample).ok());
+        CHECK_EQ(8000U, sample.rawCode);
+        CHECK(fixture.advanceTo(first + 1U));
+        CHECK(fixture.checkGuarded());
+        CHECK(fixture.advanceTo(second));
+        CHECK(fixture.checkGuarded());
+        CHECK(fixture.advanceTo(second + 1U));
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK_EQ(8100U, sample.rawCode);
+        CHECK_EQ(3U, sample.sampleCounter);
+        CHECK(fixture.driver.stop(20U).ok());
+    }
+    return true;
+}
+
+bool boundedWaitCanReturnAnEqualButFreshCode()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start(MAX31865Filter::Hz60, 8100U));
+    CHECK(fixture.advanceTo(73U));
     MAX31865Sample sample{};
-    CHECK(fixture.driver.readSample(sample).ok());
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(8100U, sample.rawCode);
+    CHECK_EQ(2U, fixture.scripted.device().conversionCount());
+    unsigned char before[sizeof(sample)];
+    memcpy(before, &sample, sizeof(sample));
+    CHECK_EQ(MAX31865Error::OperationTimeout,
+             fixture.driver.readSingle(sample, 5U).code);
+    CHECK(memcmp(&sample, before, sizeof(sample)) == 0);
+    CHECK(fixture.scripted.nowMs() - fixture.startMs <= 78U);
+    CHECK(fixture.driver.readSingle(sample, 25U).ok());
+    CHECK_EQ(92U, fixture.scripted.nowMs() - fixture.startMs);
+    CHECK_EQ(3U, fixture.scripted.device().conversionCount());
+    CHECK_EQ(8100U, sample.rawCode);
+    CHECK_EQ(2U, sample.sampleCounter);
+    CHECK(fixture.advanceTo(110U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(111U));
+    CHECK(fixture.driver.readSingle(sample, 0U).ok());
+    CHECK_EQ(3U, sample.sampleCounter);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
+
+bool committedTimeoutUsesPostTransferGuard()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(72U));
+    auto &transport = fixture.scripted;
+    const auto acks = transport.device().rtdReadAcknowledgeCount();
+    transport.resetLog();
+    CHECK(transport.addFailure(makeTimedSuccess(EventKind::Transfer, 2U, 1000U)));
+    MAX31865Sample sample{};
+    memset(&sample, 0xA5, sizeof(sample));
+    unsigned char sentinel[sizeof(sample)];
+    memcpy(sentinel, &sample, sizeof(sample));
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.poll(sample, 1U).code);
+    CHECK(memcmp(&sample, sentinel, sizeof(sample)) == 0);
+    CHECK_EQ(2U, transport.matchingEventCount(EventKind::Transfer));
+    for (size_t i = 0U; i < transport.eventCount(); ++i)
+    {
+        const auto &event = transport.event(i);
+        if (event.kind == EventKind::Transfer)
+        {
+            CHECK_EQ(event.matchingOrdinal == 1U ? max31865_cmd::REG_FAULT_STATUS
+                                                : max31865_cmd::REG_RTD_MSB,
+                     event.tx[0]);
+        }
+    }
+    CHECK_EQ(acks + 1U, transport.device().rtdReadAcknowledgeCount());
+    CHECK_EQ(73U, transport.nowMs() - fixture.startMs);
+    CHECK(!transport.busLocked());
+    CHECK(!transport.device().chipSelected());
+    const auto health = fixture.driver.health();
+    CHECK_EQ(MAX31865State::Converting, health.state);
+    CHECK_EQ(1U, health.droppedSampleCount);
+    CHECK_EQ(1U, health.sampleFrameFailureCount);
+    CHECK_EQ(0U, health.sampleFrameSuccessCount);
+    CHECK(!health.hasLastSampleTimestamp);
+    CHECK(fixture.advanceTo(74U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(91U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(92U));
+    CHECK(fixture.driver.poll(sample).ok());
     CHECK_EQ(8200U, sample.rawCode);
-    CHECK_EQ(2U, fixture.driver.health().overrunCount);
+    CHECK_EQ(1U, sample.sampleCounter);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
 
-    MAX31865Sample untouched{};
-    memset(&untouched, 0xA5, sizeof(untouched));
-    const MAX31865Sample before = untouched;
-    CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(untouched).code);
-    CHECK(memcmp(&untouched, &before, sizeof(untouched)) == 0);
+bool preTransferFailurePreservesPendingResult()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(73U));
+    const auto acks = fixture.scripted.device().rtdReadAcknowledgeCount();
+    fixture.scripted.resetLog();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::LockBus, 2U, MAX31865Error::BusLockTimeout)));
+    MAX31865Sample sample{};
+    CHECK_EQ(MAX31865Error::BusLockTimeout, fixture.driver.poll(sample).code);
+    CHECK_EQ(acks, fixture.scripted.device().rtdReadAcknowledgeCount());
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(8100U, sample.rawCode);
+    CHECK_EQ(1U, sample.sampleCounter);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
 
-    // Driver cadence is first guarded horizon (56 ms) plus 18 ms periods:
-    // after consuming at t=100 ms, the next phase deadline is t=110 ms.
-    fixture.scripted.advanceTimeMs(9U);
-    bool ready = true;
+bool rejectedFramesStillConsumeAConversion()
+{
+    const MAX31865Error errors[] = {
+        MAX31865Error::DeviceFault,
+        MAX31865Error::SpiTransferFailed,
+        MAX31865Error::ConversionOutOfRange};
+    for (const auto error : errors)
+    {
+        ContinuousFixture fixture;
+        CHECK(fixture.start());
+        CHECK(fixture.advanceTo(73U));
+        auto &device = fixture.scripted.device();
+        if (error == MAX31865Error::ConversionOutOfRange)
+        {
+            device.forceReadySample(1U);
+        }
+        else
+        {
+            device.forceReadySample(8100U, max31865_cmd::FAULT_REFIN_LOW);
+            if (error == MAX31865Error::SpiTransferFailed)
+            {
+                // FAULT_STATUS for readiness, RTD frame, then fault details.
+                fixture.scripted.resetLog();
+                CHECK(fixture.scripted.addFailure(makeFailure(
+                    EventKind::Transfer, 3U, error)));
+            }
+        }
+        const auto acks = device.rtdReadAcknowledgeCount();
+        MAX31865Sample sample{};
+        CHECK_EQ(error, fixture.driver.poll(sample).code);
+        CHECK_EQ(acks + 1U, device.rtdReadAcknowledgeCount());
+        CHECK_EQ(1U, fixture.driver.health().droppedSampleCount);
+        CHECK(fixture.advanceTo(74U));
+        CHECK(fixture.checkGuarded());
+        CHECK(fixture.advanceTo(92U));
+        // The next frame is new even if the previous fault remains latched.
+        CHECK_EQ(error == MAX31865Error::ConversionOutOfRange
+                     ? MAX31865Error::Ok : MAX31865Error::DeviceFault,
+                 fixture.driver.poll(sample).code);
+        CHECK_EQ(8200U, sample.rawCode);
+        CHECK(fixture.driver.stop(20U).ok());
+    }
+    return true;
+}
+
+bool elapsedGuardSurvivesWrapAndRetiresWhileUnread()
+{
+    ContinuousFixture fixture;
+    fixture.scripted.setTimeUs(static_cast<uint64_t>(UINT32_MAX - 86U) * 1000U);
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(73U));
+    CHECK(fixture.scripted.nowMs() > fixture.startMs);
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK(fixture.advanceTo(74U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(91U));
+    CHECK(fixture.scripted.nowMs() < fixture.startMs);
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(92U, true));
+
+    // Two quarter-range ticks put the former guard exactly half a range
+    // behind now. The unread result must remain available, even after wraps.
+    for (uint32_t step = 1U; step <= 74U; ++step)
+    {
+        fixture.scripted.advanceTimeMs(1U << 30U);
+        fixture.driver.tick(fixture.scripted.nowMs());
+        bool ready = false;
+        CHECK(fixture.driver.dataReady(ready).ok());
+        CHECK(ready);
+    }
+    CHECK_EQ(UINT32_MAX, fixture.driver.health().overrunCount);
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(2U, sample.sampleCounter);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
+
+bool recoveryRollbackPreservesGuardAndRestartResetsTiming()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(73U));
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    fixture.scripted.resetLog();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::LockBus, 1U, MAX31865Error::InvalidState)));
+    CHECK_EQ(MAX31865Error::InvalidState, fixture.driver.recover(100U).code);
+    CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+    CHECK(fixture.advanceTo(74U));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(92U));
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(8200U, sample.rawCode);
+    CHECK(fixture.driver.stop(20U).ok());
+    CHECK(fixture.driver.startContinuous(100U).ok());
+    const uint32_t restart = fixture.scripted.nowMs();
+    fixture.scripted.advanceTimeMs(55U);
+    CHECK(fixture.checkGuarded());
+    fixture.scripted.advanceTimeMs(1U);
+    CHECK_EQ(restart + 56U, fixture.scripted.nowMs());
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK(!fixture.scripted.device().conversionRunning());
+    fixture.scripted.advanceTimeMs(100U);
+    CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+    return true;
+}
+
+bool explicitD2ObservationSuspendsElapsedAccounting()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(73U));
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    auto &device = fixture.scripted.device();
+    device.setFaultInputs(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    MAX31865FaultStatus fault{};
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readFaultStatus(fault, 20U).code);
+    CHECK(fault.overUnderVoltage);
+    const uint32_t overruns = fixture.driver.health().overrunCount;
+    CHECK(fixture.advanceTo(200U, true));
+    CHECK_EQ(overruns, fixture.driver.health().overrunCount);
+    CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.poll(sample).code);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
+
+bool consumedD2FrameCannotHideHaltOrResume()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    auto &device = fixture.scripted.device();
+    device.setFaultInputs(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    MAX31865Sample sample{};
+    CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.readSample(sample).code);
+    CHECK(sample.faultStatus.overUnderVoltage);
+    CHECK(fixture.advanceTo(100U, true));
+    CHECK_EQ(0U, fixture.driver.health().overrunCount);
+    device.setFaultInputs(0U);
+    bool ready = false;
+    CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.dataReady(ready).code);
+    CHECK(!ready);
+    // The model keeps its voltage latch. Override individual status reads
+    // to model observing a clear without altering the public clear contract.
+    device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
     CHECK(fixture.driver.dataReady(ready).ok());
     CHECK(!ready);
-    fixture.scripted.advanceTimeMs(1U);
-    CHECK_EQ(startMs + 110U, fixture.scripted.nowMs());
+    CHECK(fixture.advanceTo(155U, true));
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(156U, true));
+    device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
     CHECK(fixture.driver.dataReady(ready).ok());
     CHECK(ready);
+    CHECK_EQ(1U, device.conversionCount());
+    CHECK_EQ(0U, fixture.driver.health().overrunCount);
     CHECK(fixture.driver.stop(20U).ok());
     return true;
 }
@@ -942,6 +1356,10 @@ int main()
         {"elapsed readiness and zero-I/O tick",
          elapsedReadinessWorksWithoutDrdyAndTickPerformsNoCallbacks},
         {"continuous tick overruns", continuousTickAccountsForAllElapsedOverruns},
+        {"late poll freshness 60 Hz",
+         latePollCannotRepublishConversion<MAX31865Filter::Hz60>},
+        {"late poll freshness 50 Hz",
+         latePollCannotRepublishConversion<MAX31865Filter::Hz50>},
         {"late elapsed cadence", lateElapsedReadPreservesContinuousCadence},
         {"GPIO failure", gpioFailurePreservesReadinessOutputAndIsTracked},
         {"timed GPIO failure provenance",
@@ -958,6 +1376,24 @@ int main()
         {"faulted sample validity", faultedFrameCommitsOnlyFrameAndFaultFields},
         {"immediate elapsed read consumes exactly once",
          immediateContinuousReadDoesNotRelatchConsumedElapsedSample},
+        {"early immediate read preserves both horizons",
+         immediateReadMustRespectBothDeadlines},
+        {"bounded wait accepts equal fresh code",
+         boundedWaitCanReturnAnEqualButFreshCode},
+        {"committed timeout uses post-transfer guard",
+         committedTimeoutUsesPostTransferGuard},
+        {"pre-transfer failure leaves result pending",
+         preTransferFailurePreservesPendingResult},
+        {"rejected frames consume elapsed readiness",
+         rejectedFramesStillConsumeAConversion},
+        {"elapsed guard retires across wrap and long service",
+         elapsedGuardSurvivesWrapAndRetiresWhileUnread},
+        {"recovery rollback preserves guard and restart resets timing",
+         recoveryRollbackPreservesGuardAndRestartResetsTiming},
+        {"explicit D2 observation freezes elapsed accounting",
+         explicitD2ObservationSuspendsElapsedAccounting},
+        {"consumed D2 frame preserves halt and resume",
+         consumedD2FrameCannotHideHaltOrResume},
         {"no-DRDY D2 one-shot quarantine",
          d2HaltsNoDrdyOneShotUntilClearAndFreshHorizon},
         {"wired D2 one-shot recovery",

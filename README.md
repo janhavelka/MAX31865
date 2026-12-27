@@ -114,13 +114,19 @@ ownership problems.
   because the MAX31865 has no ID register. `recover()` is explicit and tracked;
   the device has no software-reset command or RESET pin.
 
-When DRDY is configured, that active-low input is readiness-authoritative; a
-high level is never replaced by an elapsed-time guess. After the maximum
-horizon, a bounded FAULT_STATUS read detects D2 ADC halt. Without DRDY, the
-driver uses documented maximum durations plus a 1 ms clock-quantization guard
-and the same D2 check. Call `tick()`/a readiness API at least once per signed
-32-bit millisecond half-range (about 24.9 days). Reading RTD registers 01h/02h
-acknowledges DRDY high, so starts first flush an older RTD result.
+With DRDY wired, a low pin signals readiness. Time alone never overrides a
+high pin. Reading either RTD byte acknowledges DRDY, so starts first flush
+the previous result. A bounded FAULT_STATUS check can detect a latched D2
+voltage fault when the expected conversion time has elapsed.
+
+Without DRDY, the first result needs 56 ms at 60 Hz or 67 ms at 50 Hz.
+In continuous mode, each RTD read that consumes a frame starts a new
+19 ms or 22 ms wait respectively before another fresh result is eligible.
+These times include a 1 ms clock guard. An immediate `readSample()` can
+return buffered data and restarts that wait. This conservative policy can
+skip an early conversion. `overrunCount` estimates missed periods on the
+original schedule. Service `tick()` or readiness at intervals shorter than
+2^31 ms (about 24.9 days).
 
 ## Examples
 

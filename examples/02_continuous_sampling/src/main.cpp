@@ -54,6 +54,9 @@ void loop()
         return;
     }
 
+    // Without DRDY, allow 56/67 ms (60/50 Hz) initially and 19/22 ms
+    // after each consumed frame. Polling sooner is fine. An immediate
+    // readSample() would restart that guard and could return old data.
     rtd.tick(millis());
     MAX31865Sample sample{};
     const MAX31865Status status = rtd.poll(sample);

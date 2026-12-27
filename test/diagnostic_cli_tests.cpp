@@ -864,6 +864,35 @@ bool streamJobIsCooperativeAndCleanupIsBounded()
     return true;
 }
 
+bool elapsedStreamAllowsAGuardedPeriodForEverySample()
+{
+    CliFixture fixture(false);
+    CHECK(fixture.beginDirect());
+    CHECK(fixture.scripted.device().enqueueSample(8000U));
+    CHECK(fixture.scripted.device().enqueueSample(8100U));
+    CHECK(fixture.scripted.device().enqueueSample(8200U));
+    fixture.run("stream 3 1 confirm");
+    CHECK(fixture.output.contains("attempt_limit=95"));
+
+    // At 60 Hz with 1 ms polling the three results arrive at 56, 75, 94 ms.
+    max31865_cli::service();
+    for (uint32_t elapsed = 1U; elapsed <= 94U; ++elapsed)
+    {
+        CHECK(!fixture.output.contains("JOB_END"));
+        fixture.scripted.advanceTimeMs(1U);
+        max31865_cli::service();
+    }
+    CHECK(!fixture.output.overflow);
+    CHECK(fixture.output.contains("JOB_END"));
+    CHECK(fixture.output.contains("reason=complete"));
+    CHECK(fixture.output.contains("attempts=95"));
+    CHECK(fixture.output.contains("successes=3"));
+    CHECK_EQ(3U, fixture.scripted.device().conversionCount());
+    CHECK_EQ(MAX31865State::Ready, fixture.device.state());
+    CHECK(!fixture.scripted.device().conversionRunning());
+    return true;
+}
+
 bool asynchronousJobResultsRetainTheStartingCommandId()
 {
     CliFixture fixture;
@@ -996,6 +1025,8 @@ int main()
          stressTimeoutRunsBoundedOneShotCleanup},
         {"stream job is cooperative and cleanup is bounded",
          streamJobIsCooperativeAndCleanupIsBounded},
+        {"elapsed stream budgets every guarded sample",
+         elapsedStreamAllowsAGuardedPeriodForEverySample},
         {"asynchronous job results retain starting command ID",
          asynchronousJobResultsRetainTheStartingCommandId},
         {"observer counters match real transport and failures",

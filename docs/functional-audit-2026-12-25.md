@@ -6,14 +6,34 @@ The driver and test model are identical at both revisions.
 
 ## 1. Continuous polling without DRDY can publish a conversion twice
 
-**Keep · Medium severity · Open.** A successful `poll()` promises a fresh
+**Fixed · Medium severity · Unreleased.** The 2026-12-27 implementation
+separates the nominal schedule from the post-read guard. The original
+behavior was reproduced on `3086662` before changing the driver.
+
+| Filter without DRDY | Elapsed ms | Corrected result | Model conversions |
+| --- | --- | --- | --- |
+| 60 Hz | 73, 74, 91, 92 | 8100, `NoData`, `NoData`, 8200 | 2, 2, 3, 3 |
+| 50 Hz | 87, 88, 108, 109 | 8100, `NoData`, `NoData`, 8200 | 2, 2, 3, 3 |
+
+Both traces publish counters 1 and 2. At 91/108 ms the model already has
+conversion 3, but the guarded interval has one millisecond left. The
+[registered tests](../test/conversion_readiness_tests.cpp) cover this
+trade-off, wired DRDY, equal codes and a late committed transfer. A
+separate native sweep exercised all integer offsets in both nominal
+periods, including wraparound, immediate reads and repeated codes.
+All 624 traces passed across 3,120 guarded intervals. No board measurements
+were made.
+
+### Original finding
+
+A successful `poll()` promises a fresh
 conversion. A late read followed closely by another poll can count one
 conversion as two valid samples. This can bias an average or advance a
 sample-count decision early. The failure requires continuous acquisition
 using elapsed time for readiness. The host tests establish neither the
 frequency of occurrence on a board nor a fault in one-shot acquisition.
 
-### Reproduction and controls
+### Baseline reproduction and controls
 
 Use a fresh `DriverFixture(hasDrdy)` for each row. Set
 `config.initialDeviceConfig.filter` before `begin()`. Queue codes 8000, 8100
@@ -42,7 +62,7 @@ at 60 Hz. The second interval rounds up the 17.6 ms maximum in
 The 50 Hz case uses the specified 66 ms and 21 ms maxima directly. Both
 cases are host reproductions. The exact poll times are test inputs.
 
-### Why the second poll succeeds
+### Why the second poll succeeded on the baseline
 
 1. [Start](https://github.com/janhavelka/MAX31865/blob/153c3d71f7bb33aa3260604e4a50303d6ff4e019/src/MAX31865.cpp#L2742-L2752)
    sets the first deadline to 56 ms at 60 Hz, including a 1 ms clock guard.
@@ -70,25 +90,19 @@ transfer that crosses its deadline can acknowledge a result without
 publishing it. A later successful read of that result alone does not
 demonstrate two publications.
 
-### What a fix must preserve
+### Regression coverage
 
-Keep the estimate of elapsed periods and overruns separate from the test
-for a new result. One conservative option is to require a full maximum
-period plus a clock guard after each consuming RTD access, while retaining
-the initial conversion deadline. This can skip a legitimate early result.
-Account for immediate reads and acknowledged transfers that timed out.
-
-Turn the two elapsed-only rows into regressions. Require `NoData` on the
-second poll with unchanged output and sample counter, then 8200 with counter
-2 on the third. Keep the wired and equal-code controls. Reconcile
+The original
 `lateElapsedReadPreservesContinuousCadence` and
 `immediateContinuousReadDoesNotRelatchConsumedElapsedSample` in the
-[existing tests](../test/conversion_readiness_tests.cpp). Both expect
-readiness at 110 ms after a 100 ms read. Neither exercises the one-millisecond
-gap above.
+[readiness tests](../test/conversion_readiness_tests.cpp) expected
+readiness at 110 ms after a 100 ms read. The revised tests preserve the
+overrun estimate, reject fresh reads through 118 ms and accept the pending
+result at 119 ms. An immediate read or a committed transfer that times out
+also starts the guard.
 
 The original audit also inspected stop, fault clearing and detection,
 register access and RTD math statically. It reported no further findings
-in those paths. All 12 runners in `python tools/run_native_suite.py` passed
-on recheck. The timing cases above ran in a separate C++17 probe with the
-unmodified driver and device model. No physical measurements were taken.
+in those paths. Before the fix, all 12 runners in
+`python tools/run_native_suite.py` passed. A separate C++17 probe exposed
+the baseline failure using the original driver and device model.

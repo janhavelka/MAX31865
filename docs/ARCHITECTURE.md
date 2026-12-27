@@ -90,19 +90,34 @@ stored desired image. It never restarts acquisition implicitly.
 
 ## Sampling freshness
 
-One fresh-result barrier distinguishes an armed conversion from the device's
-buffered previous RTD value. Reading RTD registers acknowledges DRDY high, so
-start paths first flush RTD data and then arm a new conversion. With DRDY wired,
-only the pin proves a new result; after the maximum horizon a bounded
-FAULT_STATUS read can instead expose D2 ADC halt. Without DRDY, documented
-maximum elapsed times plus a 1 ms clock-quantization guard and the same D2 check
-are used. `tick()` only advances elapsed-time bookkeeping and never reads GPIO.
-The modulo schedule must be serviced at least once per 2^31 ms half-range.
+Reading either RTD register acknowledges DRDY. Start paths flush the old
+result before arming acquisition. With DRDY wired, only a low pin proves
+readiness. If it stays high through the maximum conversion time, a bounded
+FAULT_STATUS read checks for a latched D2 voltage fault.
 
-Continuous mode retains one latest-result opportunity rather than a queue.
-Elapsed timing can detect likely overwritten periods and increments the overrun
-counter; lossless acquisition and DRDY edge timestamps remain application
-responsibilities.
+Without DRDY the driver tracks two times in the same modulo-32-bit clock.
+
+| Notch | First deadline from start | Nominal cadence thereafter | Guard after a continuous RTD read |
+| --- | --- | --- | --- |
+| 60 Hz | 56 ms | 18 ms | 19 ms |
+| 50 Hz | 67 ms | 21 ms | 22 ms |
+
+The first deadline and post-read guard include 1 ms for clock quantization.
+Each nominal deadline marks a pending result. Further deadlines while a
+result is pending add to the saturating `overrunCount` estimate. A late
+read can consume a result just before its nominal deadline. To prevent a
+duplicate, the driver requires both a pending result and an expired guard
+before fresh acquisition. The guard can expire between nominal deadlines.
+For example, after a 60 Hz read at 100 ms, the result pending at 110 ms
+becomes eligible at 119 ms. The nominal cadence still advances to 128 ms.
+
+An acknowledged RTD read starts the guard even if it was immediate,
+faulted or too late to publish. A readiness check alone never consumes a
+result. Observing D2 suspends elapsed overrun estimates. When readiness
+observes D2 clear, the driver restarts the full first deadline.
+`tick()` only advances local bookkeeping. Service elapsed timing at least
+once per signed half-range (intervals below 2^31 ms). Conservative waits
+can skip conversions. Applications own buffering and DRDY edge capture.
 
 ## Status, output, and health boundaries
 

@@ -83,8 +83,11 @@ and `waitForFaultCycle()` in `src/MAX31865.cpp`.
 
 Wired DRDY is active low. Access to either RTD byte can drive DRDY high
 (p. 4, tDRDYH, and pp. 8, 19). Start paths flush old RTD data and settings
-reads avoid both bytes. The elapsed fallback can count a conversion twice
-in continuous mode. See the [functional audit](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md).
+reads avoid both bytes. The elapsed fallback in `153c3d7` could count a
+conversion twice. The corrected driver keeps the 18/21 ms cadence for
+overrun estimates and guards fresh reads for 19/22 ms after consumption.
+The extra millisecond accounts for clock quantization in software.
+See the [functional audit](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md).
 
 An active voltage fault halts ADC updates. Updates resume when the condition
 ends, while FAULT_STATUS D2 stays latched until cleared (pp. 11, 14, 16).

@@ -114,14 +114,20 @@ With a DRDY capability, the active-low pin is readiness-authoritative. A high
 level remains not ready after the maximum; the driver does not replace it with
 an elapsed guess. At or after that horizon, a FAULT_STATUS read can identify
 a latched D2 voltage fault. Otherwise a bounded wait can return `DrdyTimeout`.
-Without DRDY, the first deadline uses the conversion maximum plus a 1 ms
-clock guard. Later continuous deadlines follow a fixed schedule. A late
-read can consume a result that the next deadline counts again, even with
-D2 clear. See [known limitations](KNOWN_LIMITATIONS.md).
+Without DRDY, the first deadline is 56 ms at 60 Hz or 67 ms at 50 Hz.
+Continuous `dataReady()`, `poll()` and `readSingle()` also require a
+19 ms or 22 ms gap respectively after the last consumed RTD frame. Both
+deadlines include a 1 ms clock guard. While waiting, an ordinary readiness
+check yields false and a nonblocking sample request yields `NoData`.
+The fixed 18/21 ms cadence still drives the overrun estimate. See
+[sampling freshness](ARCHITECTURE.md#sampling-freshness).
 
-`readSample()` deliberately reads the buffered RTD registers immediately. It
-can therefore return an older value while Ready and is rejected during an
-armed one-shot. Use the fresh paths for acquisition.
+`readSample()` reads the buffered RTD registers immediately and can repeat
+an older result. It is rejected during an armed one-shot. In continuous
+mode without DRDY it restarts the guard, even before the first deadline.
+Frequent immediate reads can therefore postpone fresh reads indefinitely.
+An acknowledged frame that times out also restarts the guard, even though
+the caller receives no sample.
 
 A successful sample has `FRAME_VALID` and `DATA_VALID`. A faulted RTD frame may
 commit frame and decoded-fault evidence while returning `DeviceFault`; its
