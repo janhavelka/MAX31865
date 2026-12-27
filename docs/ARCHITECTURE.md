@@ -29,17 +29,17 @@ Driver methods are not internally thread-safe. One owner context may call an
 instance directly. Multiple contexts require an application-owned instance
 mutex around each complete public call. A transport `lockBus`/`unlockBus` pair
 protects one SPI transaction and must use the same arbiter as every other
-client of that host. Arduino `beginTransaction()` changes settings; it is not a
-cross-task mutex. The fixed lock order is instance ownership first, bus arbiter
-inside the driver call.
+client of that host. The fixed lock order is instance ownership first, bus
+arbiter inside the driver call.
 
-Both bus callbacks must be null for a dedicated/single-owner bus, or both must
-be present. Lock attempts receive the remaining whole-operation budget; zero
-permits only an immediate attempt.
+Provide both bus callbacks or neither. Omitting them requires a dedicated
+or single-owner bus. The Arduino backend supplies both to scope SPI settings
+even without an external arbiter. Lock attempts receive the remaining
+whole-operation budget. Zero permits only an immediate attempt.
 
 ## Transaction and deadline model
 
-Each public protocol operation has one modulo-2^32 millisecond deadline.
+Each timed protocol operation has one modulo-2^32 millisecond deadline.
 Internal configuration writes, CS setup/hold/inactive delays, sleeps, readiness
 checks, and normal cleanup share that budget. After a mutation or conversion
 frame may already have committed, an expired composite operation may make one
@@ -47,21 +47,26 @@ finite safety-cleanup sequence with timeout zero. That exception gives lock and
 transfer callbacks no wait budget, permits only the required fixed frames and
 CS timing, and permits no device sleep or retry. A manual fault cycle that still
 needs its mandatory FORCE- settling time therefore remains explicitly `Fault`
-until `recover(timeout)` receives a new caller-owned deadline; it is never
-advanced early. `begin()` has one other explicit exception: its optional
-`powerReadyDelayMs` sleep occurs before the default protocol deadline starts,
-so total begin wall time includes both bounds. There are no hidden retries or
-unbounded waits. On the few immediate-read APIs that accept zero, it is the
-same no-wait sentinel rather than an elapsed-time deadline: lock and transfer
-callbacks receive zero, no readiness sleep is allowed, and the one fixed frame
-plus mandatory CS timing may still finish if the millisecond clock ticks. The
-maximum frame is nine bytes. Every transaction owns the sequence:
+until `recover(timeout)` receives a new caller-owned deadline. During
+`begin()`, the optional `powerReadyDelayMs` sleep occurs before the default
+protocol deadline starts.
+The core checks time at callback boundaries and cannot interrupt a blocked
+callback. The transport must bound its own work.
 
-1. acquire the optional shared-bus arbiter;
-2. establish CS high and the data-sheet inactive interval;
-3. assert CS, observe setup time, and transfer one contiguous frame;
-4. observe hold time and deassert CS, committing any command on that edge;
-5. release the shared bus exactly once.
+On reads that accept timeout zero, lock and transfer callbacks receive zero
+and no readiness sleep is allowed. One call can still require several
+frames. For example, `readSingle(out, 0)` can read FAULT_STATUS,
+consume a ready RTD frame and restore idle CONFIG after a one-shot.
+
+`begin()` and `recover()` establish CS high and observe the inactive interval.
+The core also repeats this synchronization if the CS level is uncertain.
+Each successful frame follows this order.
+
+1. Acquire the optional shared-bus arbiter.
+2. Assert CS and observe setup time.
+3. Transfer one contiguous frame of up to nine bytes.
+4. Observe hold time and deassert CS, committing any command on that edge.
+5. Observe the CS-high inactive interval, then release any acquired lock.
 
 A CS-control failure can put the lifecycle in `Fault` because command framing
 is no longer authoritative. Callbacks map framework errors to
@@ -76,17 +81,21 @@ action-free; the fault comes from the pre-existing framing uncertainty.
 
 ## Desired and observed state
 
-The desired image is the complete application-requested persistent device
-configuration. The observed image contains only register bytes proven by
-successful readback. Configuration validates a scratch candidate before I/O,
-writes in a fixed safe order, verifies defined bits, then commits desired and
-observed state. An ambiguous partial mutation invalidates observed state and
-requires explicit recovery.
+The driver retains the desired persistent configuration. To apply a change,
+it validates the candidate before I/O, disables conversion and bias, writes
+the thresholds and sets idle CONFIG. It reads back CONFIG and the thresholds
+and compares their defined persistent bits. Only a verified configuration
+replaces the previous desired settings. If a partial write may have taken
+effect or verification fails, `health().configurationKnown` becomes false
+and the lifecycle enters `Fault`.
 
 MAX31865 lacks an ID register, RESET pin, and software-reset command. `probe()`
-therefore performs read-only consistency checks and is health-neutral.
-`recover()` establishes CS high, proves normally-off CONFIG, and reapplies the
-stored desired image. It never restarts acquisition implicitly.
+checks register consistency without writing and preserves counters and
+`lastOperationStatus()`. A mismatch or loss of CS control can still put the
+driver in `Fault`, making passive health `OFFLINE`. A successful probe alone
+cannot exit `Fault`. Explicit `recover()` resolves pending commands, reapplies
+and verifies the desired settings and clears latched faults. It leaves
+acquisition stopped.
 
 ## Sampling freshness
 
@@ -123,14 +132,13 @@ can skip conversions. Applications own buffering and DRDY edge capture.
 
 ## Status, output, and health boundaries
 
-Public outputs are assembled in fixed local storage and committed only after
-the operation has enough valid evidence. A faulted sample is the deliberate
-exception: raw frame and decoded-fault fields may be committed with validity
-flags while the terminal result is `DeviceFault` and data validity remains
-clear.
+The core assembles outputs in fixed local storage. A failed operation can
+still report diagnostic evidence. For example, `probe()` returns the observed
+image on `ProbeMismatch`. A faulted sample can carry raw frame and decoded
+fault fields on `DeviceFault` with the data-valid flag clear.
 
-One terminal operation result updates `lastOperationStatus()` and at most one
-tracked success/failure. Lifecycle, argument, and timeout validation occurs
+Each tracked operation updates `lastOperationStatus()` and records a single
+success or failure. Lifecycle, argument, and timeout validation occurs
 before the protocol operation is created; a rejected precondition invokes no
 transport callback and ordinary `NoData` likewise does not count as a transport
 failure. `lastOkMs` and `lastErrorMs` use the one operation-start timestamp

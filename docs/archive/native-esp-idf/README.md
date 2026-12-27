@@ -1,16 +1,18 @@
-# Native ESP-IDF proposal archive
+# Archived native ESP-IDF proposal
 
-The 2026-12-01 source audit closed the investigation into using ESP-IDF 6.0.1
-polling for a dedicated SPI host. On ESP32-S3 the driver can wait indefinitely
-for a configuration update before the first clock edge. The proposed frame
-length and SCLK limits therefore cannot bound the callback.
-[SDK source and host probe](../../ESP_IDF.md#esp-idf-601-polling-audit)
+The proposal covered an example-owned SPI adapter followed by a native
+diagnostic application and target builds. Work stopped at the 2026-12-01
+SDK audit. Neither the adapter nor the example ships with this library.
+The [original plans](https://github.com/janhavelka/MAX31865/tree/c6df09b24b95a5e9ddcbf4a62354b321362d5176/docs/archive/native-esp-idf)
+are retained in Git history.
 
-| Archived proposal | Outcome |
-| --- | --- |
-| [01 · Native SPI adapter](01_NATIVE_ADAPTER.md) | The audit reached the specified stop condition before implementation. |
-| [02 · Native diagnostic CLI, packaging and CI](02_NATIVE_APPLICATION_AND_CI.md) | Blocked by the missing adapter and its required ESP32-S2/S3 builds. |
+In ESP-IDF 6.0.1 on ESP32-S3 a configuration acknowledgement can hold up
+the first SPI clock indefinitely. A frame-length limit cannot bound that
+wait. A queued transaction may also outlive a timed-out caller. See the
+[SDK source and host probe](../../ESP_IDF.md#esp-idf-601-polling-audit).
 
-Reopening the proposal requires a bounded SPI operation that returns with the transaction
-complete and the caller's buffers safe to reuse. Board qualification remains
-open. [Original decisions and verification rules](https://github.com/janhavelka/MAX31865/blob/b9b2bb28da0d07cf63a711fa5cd80309afd3628f/docs/prompts/README.md) · [Retained audit](../../RETAINED_BRANCH_AUDIT.md) · [Hardware bringup](../../HARDWARE_BRINGUP.md)
+Reopening the proposal requires evidence that a transfer can return within
+the remaining operation budget with the transaction complete, CS safe to
+release and the caller's buffers safe to reuse. The [branch review](../../RETAINED_BRANCH_AUDIT.md)
+records the integration decision. [Hardware qualification](../../TESTING.md#required-hil-matrix)
+remains open.

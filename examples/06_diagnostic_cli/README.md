@@ -1,35 +1,37 @@
 # MAX31865 diagnostic CLI
 
-This example is an application-owned, bounded diagnostic surface for real
-hardware. It initializes the shared `SPI` object, binds the Arduino adapter,
-and then gives the framework-neutral driver a borrowed transport. It neither
-simulates readings nor creates a task, mutex, or heap-backed command object.
+Review the pin assignments, wire mode, notch, reference resistor, RTD and
+input filter RC in `DiagnosticConfig.h` before flashing. This standalone
+example uses the installed MAX31865 library and Arduino SPI support.
+It owns the SPI setup and advances work from `loop()`. With DRDY wired,
+a stuck high input prevents fresh reads even after the expected conversion
+time has passed.
 
-Enter `help` for the table-driven command catalog and `help <command>` for one
-command. Hardware, driver-state, job-control, and local-configuration mutations
-require a final `confirm` token.
-`timeout [milliseconds]` changes the bounded default used by later CLI work;
-`telemetry` reports uptime and optional free heap. `version` includes target,
-framework, build kind, git metadata, and an explicit unvalidated-hardware
-evidence marker, while `wiring` reports both selected and maximum SPI clocks.
-The wiring record also captures the configured physical RTD wire mode and
-50/60 Hz notch selection.
-`stream` and `stress` are cooperative jobs: `loop()` advances at most one
-sample attempt, while `job` reports progress and `cancel confirm` performs
-bounded cleanup. A stream targets successful samples and also has a finite
-timing-derived attempt ceiling. Full one-shot acquisition uses `one
-[timeout_ms] confirm`. `format machine` selects stable `REC ...` records
-suitable for a host/HIL harness. Every parsed command, including a rejected
-one, is delimited by correlated `COMMAND_BEGIN`/`COMMAND_END` records, and jobs
-add `JOB_BEGIN`/`JOB_END`.
+## First checks
 
-`reg read addr [length]` provides bounded single or contiguous register
-diagnostics. A successful read touching RTD address 01h or 02h explicitly warns
-that it acknowledged DRDY; `reg dump` has the same documented side effect.
+Open the serial console at 115200 baud. Use `help` or `help <command>`
+to check arguments. Enter `confirm` as the last token when the displayed
+syntax requires it. For example, `one 250 confirm` runs one complete
+one-shot with a 250 ms budget.
 
-Before flashing, edit this example's local `DiagnosticConfig.h`, including its
-wire mode and notch filter. The directory is self-contained apart from the
-installed MAX31865 library and Arduino's SPI support; it does not depend on
-`examples/common`. DRDY is optional; when connected it is the exclusive
-readiness source. There is no elapsed-time fallback for a stuck or miswired
-DRDY signal.
+- `version` reports build and target information. `wiring` shows startup
+  pins, SPI clocks, wire mode and filter. Use `settings` for live settings.
+- `timeout [milliseconds]` shows or changes the CLI default. `telemetry`
+  reports uptime and optional free heap.
+- `poll` and `wait` can consume a result and restore the idle configuration
+  after a one-shot without confirmation. `read` reads buffered RTD data
+  immediately and can repeat a previous result.
+- `reg read addr [length]` and `reg dump` are idle diagnostics. Reading
+  either RTD byte (01h or 02h) acknowledges DRDY.
+
+## Jobs and machine output
+
+`stream` targets a number of successful continuous samples with a finite
+attempt limit. `stress` counts one-shot attempts. Each service step makes
+at most one sample attempt. Use `job` for progress and `cancel confirm`
+for bounded cleanup.
+
+`format machine` enables typed `REC` records. Match `COMMAND_BEGIN` and
+`COMMAND_END` by command ID, including on rejected commands. Jobs add
+`JOB_BEGIN` and `JOB_END`. See the [CLI guide](https://github.com/janhavelka/MAX31865/blob/main/docs/CLI.md)
+for the command table, timing rules and record formats.

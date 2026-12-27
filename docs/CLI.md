@@ -22,16 +22,21 @@ only accepted control character). Parser errors still emit a correlated command
 boundary. It uses fixed arrays, not Arduino `String`. `service()` advances at
 most one due cooperative job step per loop.
 
-Every hardware mutation, local configuration mutation, destructive diagnostic,
-counter clear, job start, or job cancel requires the exact final token
-`confirm`. Missing or misplaced confirmation rejects the command before the
-operation. Commands neither retry nor invoke `recover()` implicitly. `begin`,
-`recover`, `stop`, waits, fault cycles, and register operations use finite
-driver deadlines.
+The catalog marks commands that require the exact final token `confirm`.
+These include device configuration changes, acquisition and job control,
+register writes, fault cycles and counter resets. Missing or misplaced
+confirmation rejects the command before the operation.
 
-The CLI attempts one automatic `begin()` at startup only when Arduino transport
-setup succeeded. A later `begin confirm`, `recover ... confirm`, or `end
-confirm` is always an explicit operator action.
+Some commands have side effects without confirmation. `format` and `timeout`
+change CLI settings. Reading RTD data can acknowledge DRDY. Both `poll` and
+`wait` restore idle CONFIG when they consume a one-shot. Commands use finite
+driver deadlines and never retry or invoke `recover()` implicitly.
+
+After successful Arduino transport setup, the CLI attempts `begin()` once at
+startup. This can write the configured image and clear latched faults before
+the first command. A later `begin confirm` uses the startup settings and
+current CLI timeout. Changes made with commands such as `wire` and `filter`
+do not survive `end confirm` followed by `begin confirm`.
 
 ## Command catalog
 
@@ -40,7 +45,7 @@ confirm` is always an explicit operator action.
 | `help` | `[command]` | Print the complete catalog or one command contract. |
 | `format` | `human\|machine` | Select interactive text/prompt or stable `REC` records. |
 | `version` | | Print library/git/target/framework/build identity and the hardware-evidence disclaimer. |
-| `wiring` | | Print application-owned pins, selected SPI clock, wire mode, notch, and limits. |
+| `wiring` | | Print application pins, SPI clock and limit, and startup wire mode and notch. Use `settings` for current values. |
 | `timeout` | `[milliseconds]` | Print or set the bounded default used by later CLI operations. |
 | `telemetry` | | Print uptime and valid/optional free-heap telemetry. |
 | `state` | | Print lifecycle and cooperative-job state. |
@@ -49,7 +54,7 @@ confirm` is always an explicit operator action.
 | `begin` | `confirm` | Initialize from the stored complete begin configuration. |
 | `end` | `confirm` | Perform zero-I/O unbind/local reset. |
 | `recover` | `[timeout_ms] confirm` | Reapply and verify the desired image. |
-| `probe` | | Run the health-neutral read-only image probe. |
+| `probe` | | Compare registers with the desired image. A mismatch enters Fault while preserving counters and last-operation status. |
 | `settings` | | Read typed CONFIG and threshold settings. |
 | `offline` | `threshold confirm` | Set the passive-health failure-streak threshold, 1..255. |
 | `bias` | `on\|off confirm` | Set desired idle VBIAS. |
@@ -62,7 +67,7 @@ confirm` is always an explicit operator action.
 | `stop` | `confirm` | Stop conversion/job and restore desired idle VBIAS. |
 | `ready` | | Check DRDY or elapsed maximum exactly once. |
 | `poll` | | Consume one fresh armed result or return `NoData`. |
-| `read` | | Read buffered RTD registers immediately. |
+| `read` | | Read buffered RTD data without checking freshness. Rejected during an armed one-shot. |
 | `wait` | `[timeout_ms]` | Wait for and consume an already armed result. |
 | `one` | `[timeout_ms] confirm` | Run one complete bounded one-shot. |
 | `stream` | `count interval_ms confirm` | Cooperative continuous job targeting 1..100000 successful samples; interval 1..60000 ms. |
@@ -73,7 +78,7 @@ confirm` is always an explicit operator action.
 | `fault-clear` | `confirm` | Clear latched fault status. |
 | `fault-auto` | `confirm` | Run a fresh automatic cycle; rejected when RC > 100 us. |
 | `fault-manual` | `confirm` | Run the fully timed two-step manual fault cycle. |
-| `thresholds` | `get raw\|ohms\|c` or `set raw\|ohms\|c low high confirm` | Read/set typed inclusive low/high thresholds. |
+| `thresholds` | `get raw\|ohms\|c` or `set raw\|ohms\|c low high confirm` | Read or set low and high thresholds. Verify equality behavior on hardware. |
 | `reg` | `read addr [length]`, `dump`, `write addr value confirm`, `verify addr value confirm`, `test confirm`, or `defaults confirm` | Validated Ready-only register diagnostics; an explicit span is bounded within 00h..07h. |
 | `convert` | `code n`, `resistance ohms`, or `temperature c` | Run local status-returning conversion helpers. |
 
@@ -113,9 +118,10 @@ so an operator cannot consume a stream sample outside the job accounting. The
 CLI is cooperative, but the application still must choose an interval
 compatible with conversion time and serial-output load.
 
-Each job snapshots the current `timeout` value in its `JOB_BEGIN
-operation_timeout_ms=...` record. Later `timeout` commands affect only future
-commands/jobs, never an active job's acquisition or cleanup deadline.
+Each job records the current `timeout` in the `operation_timeout_ms` field of
+`JOB_BEGIN`. Each acquisition uses that budget. If cleanup calls `stop()`,
+its budget is the larger of that value and `singleConversionTimeMs() + 2` ms.
+Later `timeout` commands affect only future commands and jobs.
 
 Stress/stream results are diagnostic observations, not proof of analog
 accuracy, long-term reliability, or machine safety.
@@ -141,19 +147,19 @@ numeric/name status, `detail`, operation, and its owning command ID. Register
 read/readback/test observations and the register-read/register-dump DRDY
 warnings are also `REC` records; only `COMMAND_*` and `JOB_*` boundary records
 intentionally omit that prefix.
-Cooperative job records retain the command ID which started that job even
-though later steps run outside the original command boundary. Host automation
-can correlate `JOB_BEGIN command_id=...` with the matching `JOB_END`; both
-stream and stress also emit progress/payload records between those boundaries.
+Use `command_id` on `JOB_BEGIN` and `JOB_END` to correlate a job with the
+command that started it. Job-step results use that command's `id`. Payloads
+such as `REC sample` and `REC job_end` do not carry their own command ID.
+Associate them with the active job and use `job` to query progress.
 Hosts must treat unknown fields/record kinds as forward-compatible additions
 and must still impose their own command and overall deadlines.
 
 The repository's bounded host parser is `tools/run_max31865_hil.py`; its
 offline contract tests are `tools/test_run_max31865_hil_parser.py`. The runner
 sends ordinary CLI commands directly and correlates the exact command/job IDs.
-It defaults to read-only observations, gates conversion, fault-cycle, stress,
-stream, and DRDY-acknowledging dump commands behind explicit flags, and leaves
-all generated evidence unaccepted pending human review. See
+Its default commands only observe the device after CLI startup. Conversion,
+fault-cycle, stress, stream and DRDY-acknowledging dump commands require
+explicit flags. All evidence awaits human review. See
 <a href="TESTING.md">Testing</a> for the command line and claim boundary.
 
 Human and machine output expose explicit status; neither mode converts a failed

@@ -15,12 +15,14 @@
 
 ## Audit findings
 
-The 2026-12-27 review of `153c3d7` identified one driver defect. The fix
-has passed native regression tests. Hardware qualification remains open.
+The continuous sampling defect found at `153c3d7` was fixed in `355ef50`.
+The follow-up in `ba90938` aligned voltage-fault timing across read paths.
+[CI for that revision](https://github.com/janhavelka/MAX31865/actions/runs/52132714301)
+passed all 17 jobs. Hardware qualification remains open.
 
 | Finding | Disposition | Evidence |
 | --- | --- | --- |
-| [Functional finding 1](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md) | Fixed, unreleased | Both elapsed-only traces now return `NoData` on the duplicate poll and deliver the next conversion once. |
+| [Continuous sampling without DRDY](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md) | Fixed, unreleased | Both filter settings return `NoData` on the duplicate poll and deliver the next conversion once. |
 | [Retained port](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) | No cherry-pick | The four unique commits cover superseded interfaces, an archived example and an identical wrapper. |
 | [R1 and the ESP-IDF polling audit](ESP_IDF.md#esp-idf-601-polling-audit) | Integration constraint | ESP-IDF 6.0.1 on S3 can wait before clocking. The [proposed example](https://github.com/janhavelka/MAX31865/blob/main/docs/archive/native-esp-idf/README.md) is outside the shipped core. |
 | [R2 and hardware acceptance](TESTING.md) | Evidence pending | The required board matrix has no committed acceptance evidence. |

@@ -1,7 +1,7 @@
 # MAX31865 Vendor Reference Material
 
-This directory contains copied Maxim/Analog Devices reference material used for
-comparison while implementing the Arduino driver.
+This directory contains Maxim/Analog Devices sample code and an IBIS model
+for comparison. The driver and examples do not build or install these files.
 
-These files are not part of the installed library API. Treat them as factual
-reference material for register behavior, naming, and electrical context.
+Use the [data-sheet audit](../DATASHEET_AUDIT.md) to check register behavior
+and timing against the device specification.

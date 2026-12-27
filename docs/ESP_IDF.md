@@ -3,8 +3,9 @@
 ESP-IDF applications can use the packaged C++17 core component. Your
 application owns the SPI host, device and GPIOs. Supply a `MAX31865Transport`
 with callbacks for SPI, manual CS, timing, optional DRDY and shared-bus
-arbitration when needed. The repository's SPI adapter and diagnostic CLI
-target Arduino. The native ESP-IDF adapter and CLI remain unimplemented.
+arbitration when needed. The bundled SPI adapter and diagnostic CLI target
+Arduino. The polling audit below explains why the proposed native
+ESP-IDF example remains archived.
 
 The application adapter must provide:
 
@@ -29,8 +30,8 @@ the IDF device handle; a successful core `begin()` cannot prove those external
 electrical settings.
 
 Map a terminal SPI failure to `SpiTransferFailed`, a CS failure to
-`ChipSelectFailed`, and a DRDY failure to `GpioFailed`. Preserve the platform
-error in `detail`. A shared-bus arbiter can report `BusLockTimeout` when its
+`ChipSelectFailed`, and a DRDY failure to `GpioFailed`. Keep platform-specific
+error handling in the adapter. A shared-bus arbiter can report `BusLockTimeout` when its
 finite acquisition attempt expires. Each callback makes one attempt. The
 application owns retry and recovery. Use a yielding delay for `sleepMs` and
 a bounded microsecond delay for `delayUs`.
@@ -41,11 +42,9 @@ successful lock through frame cleanup. `unlockBus` takes only the user
 context. Multiple tasks calling one `MAX31865` object also need instance
 serialization.
 
-The root component metadata compiles only the neutral core/protocol sources and
-public headers. An application component that includes ESP-IDF SPI/GPIO APIs
-adds its own `esp_driver_spi`, `esp_driver_gpio`, `esp_timer`, and FreeRTOS
-dependencies. This separation prevents ESP-IDF or Arduino implementation types
-from entering the installed core API.
+The root component registers only the two neutral core and protocol sources
+and exposes the public headers. The application declares any dependencies its
+adapter uses, such as `esp_driver_spi`, `esp_driver_gpio` or `esp_timer`.
 
 Required integration acceptance includes native adapter tests, ESP32-S2/S3 IDF
 target builds, logic-analyzer verification of mode/CS timings, DRDY behavior,
@@ -57,9 +56,10 @@ not establish those results.
 The proposed example would dedicate one host to one device, disable DMA and
 hardware CS, and use 1–9 full-duplex bytes at an actual SCLK of 100 kHz to
 5 MHz. At nine bytes, the 72 clocks take 720 µs at 100 kHz or 14.4 µs at
-5 MHz. These figures cover only the time on the wire. The transport rule is
-“if the selected primitive cannot honor that budget, the callback must not
-claim that it can”. A zero budget permits one immediate attempt.
+5 MHz. These figures cover only the time on the wire. The transfer callback
+must finish within its remaining budget and release the caller's buffers
+before returning, including on failure. A zero budget permits one immediate
+attempt with no callback-owned waiting.
 
 **The ESP32-S3 polling path can block before the first SPI clock.** In ESP-IDF
 `v6.0.1` (`8c19b156084a0753687347cca1f5355782893533`), the terminal

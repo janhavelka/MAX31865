@@ -1,6 +1,6 @@
 # MAX31865 PDF Document Inventory
 
-## Current Online Source Check
+## Online source check on 2026-08-07
 
 The official Analog Devices [MAX31865 product page](https://www.analog.com/en/products/max31865.html)
 was checked on 2026-08-07 and still served the
@@ -10,8 +10,9 @@ listed in the checked official source set. ADI notifications
 [2571B](https://www.analog.com/media/en/pcn/pcn_2571b.pdf) and
 [2571D](https://www.analog.com/media/en/pcn/pcn_2571d.pdf) describe the 2026
 change to carbon-coated shipping boxes for affected reels (p. 1 of each
-notice). Neither changes device operation. See `docs/DATASHEET_AUDIT.md`
-for the implementation audit.
+notice). Neither changes device operation. See the
+[data-sheet audit](../DATASHEET_AUDIT.md) for the later source check
+and implementation review.
 
 ## Source Set
 

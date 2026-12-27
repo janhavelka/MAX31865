@@ -129,9 +129,9 @@ static constexpr float RTD_NOMINAL_MAX_OHMS = 1000.0F;
 static constexpr uint32_t SINGLE_CONVERSION_60HZ_MS = 55U;
 /** Maximum one-shot conversion time with the 50 Hz notch. */
 static constexpr uint32_t SINGLE_CONVERSION_50HZ_MS = 66U;
-/** Maximum continuous conversion period with the 60 Hz notch. */
+/** Later continuous period at 60 Hz, rounded up from 17.6 ms (Rev. 3, pp. 3-4). */
 static constexpr uint32_t CONTINUOUS_CONVERSION_60HZ_MS = 18U;
-/** Maximum continuous conversion period with the 50 Hz notch. */
+/** Maximum later continuous period with the 50 Hz notch. */
 static constexpr uint32_t CONTINUOUS_CONVERSION_50HZ_MS = 21U;
 /** Maximum automatic fault-detection-cycle duration. */
 static constexpr uint32_t AUTO_FAULT_DETECTION_MAX_US = 600U;
@@ -139,7 +139,7 @@ static constexpr uint32_t AUTO_FAULT_DETECTION_MAX_US = 600U;
 static constexpr uint32_t MANUAL_FAULT_PHASE_US = 100U;
 /** Two internal phases before FORCE- is open after manual step 1. */
 static constexpr uint32_t MANUAL_FAULT_STEP1_TO_OPEN_US = 200U;
-/** Two internal comparison phases performed by manual step 2. */
+/** Software wait for the two phases in Rev. 3 Fig. 4. Check D3:D2 for completion. */
 static constexpr uint32_t MANUAL_FAULT_STEP2_MAX_US = 200U;
 /** Automatic fault timing supports at most this external RC time constant. */
 static constexpr uint32_t AUTO_FAULT_MAX_RC_US = 100U;

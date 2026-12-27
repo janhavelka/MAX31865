@@ -4,7 +4,7 @@ Original review on 2026-12-25 at [c3bb6b0](https://github.com/janhavelka/MAX3186
 Rechecked on 2026-12-27 at [153c3d7](https://github.com/janhavelka/MAX31865/blob/153c3d71f7bb33aa3260604e4a50303d6ff4e019/docs/functional-audit-2026-12-25.md).
 The driver and test model are identical at both revisions.
 
-## 1. Continuous polling without DRDY can publish a conversion twice
+## 1. Duplicate continuous samples without DRDY
 
 **Fixed · Medium severity · Unreleased.** The 2026-12-27 implementation
 separates the nominal schedule from the post-read guard. The original
@@ -21,17 +21,23 @@ conversion 3, but the guarded interval has one millisecond left. The
 trade-off, wired DRDY, equal codes and a late committed transfer. A
 separate native sweep exercised all integer offsets in both nominal
 periods, including wraparound, immediate reads and repeated codes.
-All 624 traces passed across 3,120 guarded intervals. No board measurements
-were made.
+All 624 traces passed across 3,120 guarded intervals.
+
+The initial fix was `355ef50`. The follow-up in `ba90938` preserved missed
+periods through the first observed voltage halt, including time spent
+waiting for the bus. The first observed D2 clear now starts the full
+conversion wait even when a diagnostic read sees it before a readiness
+check. The [verification run](https://github.com/janhavelka/MAX31865/actions/runs/52132714301)
+covered host tests, sanitizers, installed consumers, documentation and
+Arduino builds. No board measurements were made.
 
 ### Original finding
 
-A successful `poll()` promises a fresh
-conversion. A late read followed closely by another poll can count one
-conversion as two valid samples. This can bias an average or advance a
-sample-count decision early. The failure requires continuous acquisition
-using elapsed time for readiness. The host tests establish neither the
-frequency of occurrence on a board nor a fault in one-shot acquisition.
+A successful `poll()` promises a fresh conversion. On the baseline a late
+read followed closely by another poll could count one conversion as two
+valid samples, biasing an average or advancing a sample-count decision
+early. The host reproduction used continuous acquisition with elapsed
+readiness. It did not establish how often this would occur on a board.
 
 ### Baseline reproduction and controls
 

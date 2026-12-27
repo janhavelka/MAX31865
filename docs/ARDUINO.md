@@ -4,38 +4,46 @@ Arduino types are confined to `MAX31865/ArduinoBackend.h`, its guarded source,
 and examples. The application initializes and owns `SPIClass`; the library
 never calls `SPI.begin()` or selects board pins.
 
+Keep the backend and driver alive across `setup()` and `loop()`. Call this
+helper from `setup()` and check its result before sampling. The pins and
+default PT100 profile are examples. Review them against the fitted board.
+
 ```cpp
-MAX31865Pins pins{12, 13, 11, 10, MAX31865_PIN_UNUSED};
-SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+#include <SPI.h>
+#include "MAX31865/ArduinoBackend.h"
+#include "MAX31865/MAX31865.h"
 
 MAX31865ArduinoBackend backend;
-const SPISettings settings(1000000U, MSBFIRST, SPI_MODE1);
-MAX31865Status status =
-    max31865ArduinoBackendBind(backend, SPI, settings, 1000000U, pins);
-if (status.ok()) {
-  status = max31865ArduinoConfigureControlPins(backend);
-}
-
-MAX31865BeginConfig config = max31865DefaultBeginConfig();
-config.transport = max31865ArduinoTransport(backend);
-config.initialDeviceConfig.wireMode = MAX31865WireMode::FourWire;
-config.initialDeviceConfig.filter = MAX31865Filter::Hz60;
-
 MAX31865 rtd;
-if (status.ok()) {
-  status = rtd.begin(config);
+
+MAX31865Status beginRtd() {
+  const MAX31865Pins pins{12, 13, 11, 10, MAX31865_PIN_UNUSED};
+  SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+  const SPISettings settings(1000000U, MSBFIRST, SPI_MODE1);
+  MAX31865Status status =
+      max31865ArduinoBackendBind(backend, SPI, settings, 1000000U, pins);
+  if (!status.ok()) return status;
+  status = max31865ArduinoConfigureControlPins(backend);
+  if (!status.ok()) return status;
+
+  MAX31865BeginConfig config = max31865DefaultBeginConfig();
+  config.transport = max31865ArduinoTransport(backend);
+  config.initialDeviceConfig.wireMode = MAX31865WireMode::FourWire;
+  config.initialDeviceConfig.filter = MAX31865Filter::Hz60;
+  return rtd.begin(config);
 }
 ```
 
-Binding validates and stores nonowning SPI/settings/pin state without I/O. The
+Binding borrows the SPI object and copies settings and pins without I/O. The
 explicit clock argument must match the value used to construct `SPISettings`;
 the adapter rejects zero or values above 5 MHz. Arduino keeps bit order and mode
 opaque, so MSB-first and mode 1/3 remain an application-visible contract.
 SCK, MISO, MOSI, and active-low CS are required and distinct; DRDY may be
 `MAX31865_PIN_UNUSED`. A successful bind or rebind clears `pinsConfigured`.
-`max31865ArduinoConfigureControlPins()` preloads CS high before enabling its
-output and configures DRDY as a plain input. It deliberately does not touch
-SCK/MISO/MOSI or clean up a prior binding.
+`max31865ArduinoConfigureControlPins()` requests CS high before enabling its
+output and configures DRDY as a plain input. Check actual CS behavior on the
+board because the GPIO calls provide no physical readback. The helper leaves
+SCK/MISO/MOSI and any pins from an earlier binding alone.
 
 The backend is stable borrowed state after its transport is passed to driver
 `begin()`. Do not bind, rebind, reconfigure, or directly mutate it until every
@@ -63,14 +71,14 @@ after a successful lock. Every device client on the same SPI host must use the
 same arbiter.
 
 With no arbiter, the backend is valid only for a dedicated bus or one proven
-bus-calling context. `SPI.beginTransaction()` scopes device settings but does
-not provide cross-task serialization.
+bus-calling context. The backend calls `SPI.beginTransaction()` for device
+settings. The application arbiter provides cross-task serialization.
 
 Arduino SPI cannot report a wire-level error or cancel an in-flight transfer.
-The configured clock and nine-byte maximum frame bound ordinary wire time; the
-driver still enforces deadlines at callback boundaries. Physical MISO
-stuck-high/low behavior may therefore appear as register mismatch rather than
-`SpiTransferFailed`.
+The configured clock and nine-byte maximum frame bound ordinary wire time.
+The adapter passes the remaining time to the arbiter, but `transferBytes()`
+has no timeout argument. The core can detect an overrun only after the call
+returns. A stuck MISO line can appear as a register mismatch.
 
 ## Example wiring
 

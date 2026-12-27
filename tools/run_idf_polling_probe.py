@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the Prompt 01 stop condition using the tagged ESP-IDF HAL."""
+"""Exercise the ESP-IDF 6.0.1 SPI polling start sequence on a host."""
 
 import argparse
 from pathlib import Path

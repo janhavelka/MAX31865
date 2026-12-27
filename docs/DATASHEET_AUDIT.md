@@ -91,8 +91,10 @@ See the [functional audit](https://github.com/janhavelka/MAX31865/blob/main/docs
 
 An active voltage fault halts ADC updates. Updates resume when the condition
 ends, while FAULT_STATUS D2 stays latched until cleared (pp. 11, 14, 16).
-The driver's D2 check can therefore report a past halt. A clear D2 alone
-cannot establish that another conversion completed.
+The driver's D2 check can therefore report a past halt. In continuous
+mode without DRDY, observing a halt freezes the overrun estimate. The
+first observed clear restarts the full 56/67 ms wait because a clear D2
+alone cannot establish that another conversion completed.
 
 ## Scaling and CVD audit
 

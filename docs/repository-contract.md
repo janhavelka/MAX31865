@@ -13,7 +13,7 @@
 - `test/`: native model, protocol, deadline, fault, conversion, API, Arduino
   backend, and consumer-neutral firmware-owner fixture tests.
 - `tools/` and `scripts/`: reproducible validation/version helpers.
-- `tools/package_manifest.txt`: frozen, sorted installed-release payload.
+- `tools/package_manifest.txt`: sorted list of expected package paths.
 - `CMakeLists.txt` and `idf_component.yml`: core-only ESP-IDF component metadata.
 
 `library.json` is the version source of truth. `Version.h` is generated and must
@@ -36,10 +36,10 @@ self-contained diagnostic CLI on ESP32-S2/S3.
 
 ## Example contract
 
-The first five examples are intentionally small and share fixed-buffer status
-formatting. The diagnostic CLI is standalone. Example wiring is visibly
-example-only. Every blocking driver call has an explicit finite timeout, every
-status is checked, and no example introduces dynamic `String` processing.
+The first five examples share fixed-buffer status formatting and board
+settings. The diagnostic CLI is standalone. Examples use finite timeouts
+passed to the operation or configured at `begin()`, check driver status
+and avoid dynamic `String` processing.
 
 ## External owner contract
 
@@ -56,4 +56,5 @@ A public behavior change updates Doxygen, README/guides, examples, native
 tests, and CHANGELOG together. Register/timing changes cite the current official
 data sheet. Release acceptance requires strict native gates, both sanitizer
 runs, ESP32-S2/S3 builds for all examples, package-consumer checks, warning-clean
-Doxygen, and reviewed HIL evidence appropriate to the behavior changed.
+Doxygen, and explicit acceptance of dated evidence for the
+[required HIL matrix](TESTING.md#required-hil-matrix).

@@ -9,19 +9,20 @@
 - The driver has one-sample freshness state, not a FIFO or queue. Accurate edge
   timestamps and lossless acquisition require application-owned DRDY capture,
   scheduling, and buffering.
-- When DRDY is configured it is the readiness authority. A stuck-high pin
-  causes bounded `DrdyTimeout`; elapsed time never substitutes for a result.
-  At/after the maximum horizon, FAULT_STATUS may be read to distinguish a D2
-  ADC halt from ordinary not-ready state.
-- Without DRDY, service `tick()`/readiness at least once per 2^31 ms (about
-  24.9 days); longer modulo-clock gaps make past/future target ordering
-  ambiguous. At 60/50 Hz, allow 56/67 ms for the first conversion and
+- With DRDY configured, the driver requires a low pin for a fresh result.
+  If DRDY stays high, an ordinary `poll()` returns `NoData` and a blocking
+  wait can return `DrdyTimeout`. After the expected conversion interval, a
+  FAULT_STATUS check can instead report `DeviceFault` for latched D2.
+- Without DRDY, keep intervals between `tick()` or readiness checks below
+  2^31 ms (about 24.9 days) to avoid ambiguous clock ordering.
+  At 60/50 Hz, allow 56/67 ms for the first conversion and
   19/22 ms after each consumed continuous frame, including an immediate
   read. These guarded delays can skip early conversions. Overruns are
   estimates based on nominal periods. Use wired DRDY to react as soon as
   the converter reports a result. [Sampling freshness](ARCHITECTURE.md#sampling-freshness)
-- Protected-input D2 faults halt ADC conversion updates, so 55/66 ms is not an
-  absolute stop/readiness bound while that physical condition persists.
+- A protected-input voltage fault halts ADC updates. D2 can remain latched
+  after the physical condition clears. During one-shot cleanup, `stop()`
+  can clear the latch and wait another full conversion interval.
 - Reading RTD registers 01h/02h acknowledges DRDY high. Raw reads and
   `dumpRegisters()` can consume readiness and are Ready-only diagnostics.
 - Arduino SPI cannot report wire-level failure or cancel an in-flight transfer.
@@ -47,9 +48,10 @@
   hardware design choice and needs board-level validation.
 - Automatic fault-cycle timing is supported only for external RC <= 100 us.
   Larger RC requires the manual sequence.
-- Data-sheet register prose describes inclusive high/low threshold comparison,
-  while its flowchart presentation is not perfectly explicit at the equality
-  edge. Do not assign a safety guarantee to that one-code boundary without HIL.
+- The [data-sheet audit](DATASHEET_AUDIT.md#fault-and-diagnostic-audit)
+  records conflicting threshold comparisons. The register text and native
+  model include equality, while Figure 4 and Tables 10–12 use strict
+  comparisons. Verify equality on hardware if it matters to the application.
 - `end()` and destruction deliberately perform no I/O. Applications requiring
   a proven normally-off ADC must call bounded `stop()` before releasing the
   transport.

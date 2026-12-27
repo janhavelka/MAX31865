@@ -23,19 +23,21 @@ SPI host. `end()` and destruction are zero-I/O and do not attempt cleanup; call
 bounded `stop()` explicitly while the transport is still valid when normally-off
 hardware state is required.
 
-An optional `powerReadyDelayMs` is a single begin-only pre-protocol sleep. It
-runs before `defaultOperationTimeoutMs` starts, so total `begin()` wall time is
-bounded by the configured power-ready delay plus the protocol deadline.
+An optional `powerReadyDelayMs` is a single begin-only sleep. It runs before
+`defaultOperationTimeoutMs` starts. Budget for both when calling `begin()`.
+The driver checks deadlines at callback boundaries and cannot preempt
+platform calls. See the [deadline model](ARCHITECTURE.md#transaction-and-deadline-model).
 Every nonzero public operation timeout must be at most `INT32_MAX`
 milliseconds; this keeps all deadline comparisons unambiguous across unsigned
 millisecond-counter wraparound.
 
 An armed one-shot cannot be cancelled by a later CONFIG write. `stop()` waits
-for a proven result, discards freshness, and then proves the normally-off
-image. The ordinary bound is the remaining documented 55/66 ms horizon, but a
-protected-input D2 voltage condition halts ADC updates and can extend it. A
-readiness timeout or DeviceFault leaves the conversion armed; `readSingle()`,
-`stop()`, or explicit `recover()` can resolve it after the condition clears.
+for completion, discards the result and restores the normally-off CONFIG.
+Allow for the remaining conversion time, the 1 ms clock guard without DRDY,
+and bus and cleanup time. A readiness timeout leaves the conversion armed.
+Use `readSingle()` to finish it or `stop()` to discard it. A D2 voltage fault
+can halt conversion. Once the physical condition clears, `stop()` or
+`recover()` can clear a latched D2 and wait a full conversion interval again.
 
 Stable lifecycle values are `Uninitialized`, `Ready`, `Converting`, and
 `Fault`. Synchronous work does not expose transient states. `Fault` means device
@@ -55,15 +57,19 @@ struct MAX31865Status {
 };
 ```
 
-Validation failures, `NoData`, and an ordinary high DRDY observation are not
-transport failures. One public operation records at most one tracked success
-or failure. `MAX31865Health` provides passive zero-I/O lifecycle and
-READY/DEGRADED/OFFLINE state, desired/observed validity, saturating counters,
-last-status/fault evidence, and explicitly valid timestamps.
+Validation failures, `NoData`, and an ordinary high DRDY observation do not
+count as transport failures. One public operation records at most one tracked
+success or failure. A successful SPI check of FAULT_STATUS can clear a failure
+streak even when `poll()` returns `NoData`. The zero-I/O `health()` snapshot
+includes lifecycle, passive health (`UNINIT`, `READY`, `DEGRADED`, `OFFLINE`),
+`configurationKnown`, saturating counters, last status, faults and timestamps
+with validity flags.
 
-`probe(out)` reads CONFIG, both thresholds, and FAULT_STATUS without writing and
-without changing health accounting. It reports whether the writable image
-matches the driver's desired image; it cannot authenticate device identity.
+`probe(out)` reads CONFIG, both thresholds and FAULT_STATUS in `Ready` or
+`Fault`. It preserves counters and `lastOperationStatus()`. On `ProbeMismatch`
+it returns the observed values with `configurationMatches == false`, marks
+configuration unknown and enters `Fault` (`OFFLINE`). A matching image
+cannot identify the chip or clear a previous lifecycle fault.
 
 ## Configuration
 
@@ -73,12 +79,14 @@ Use `max31865DefaultBeginConfig()` and replace every board-specific value:
 - `initialDeviceConfig`: wire mode, 50/60 Hz notch, idle VBIAS, raw thresholds.
 - `rtd`: measured RREF, RTD R0, coefficients, fitted input RC, conversion domain.
 - `powerReadyDelayMs`: optional begin-only delay outside the protocol deadline.
-- `defaultOperationTimeoutMs`: deadline for no-timeout public methods.
+- `defaultOperationTimeoutMs`: protocol budget for `begin()` and I/O calls
+  that omit the timeout.
 - `offlineThreshold`: nonzero passive-health failure streak threshold.
 
-The default RTD is IEC 60751 PT100 with 400 ohm RREF and a -200 to +850 degree C
-domain. PT1000 typically uses a 4 kohm RREF. Custom positive R0 is supported;
-the configured curve must be finite, strictly increasing in its domain, and
+The default PT100 profile uses the [MAX31865 data-sheet coefficients](DATASHEET_AUDIT.md#scaling-and-cvd-audit),
+400 ohm RREF and a -200 to +850 degree C domain. PT1000 typically uses a
+4 kohm RREF. Custom positive R0 is supported.
+The configured curve must be finite, strictly increasing in its domain, and
 stay at or below `32767/32768 * RREF`. The recommended RREF range
 validated by the driver is 350 ohm to 10 kohm.
 
@@ -99,14 +107,16 @@ configured input-filter settling interval, reads RTD data to acknowledge a
 possibly stale DRDY indication, and starts continuous conversion. The first
 result uses the one-shot maximum; later periods use the continuous maximum.
 
-`tick(nowMs)` performs only elapsed-time readiness/overrun bookkeeping and no
-callback. Without DRDY it must be serviced at least once per signed modulo
-half-range (less than 2^31 ms, about 24.9 days). The `poll(out)` contract
-requires one readiness check and a fresh conversion on success. If no fresh
-result exists, it should return `NoData` without a transport-failure penalty.
-`readSingle()` waits for an already armed conversion. With
-`timeoutMs == 0` it performs exactly one readiness check, never sleeps, and
-returns `NoData` if the result is not already available.
+`tick(nowMs)` advances elapsed-time readiness and overrun bookkeeping without
+callbacks. Without DRDY, keep intervals between calls to `tick()` or readiness
+checks below 2^31 ms (about 24.9 days) during acquisition.
+
+`triggerSingleConversion(timeoutMs)` arms one conversion. `poll(out)` checks
+once and consumes a fresh result in one-shot or continuous mode. It returns
+`NoData` if nothing is armed or the result is still pending. `readSingle()`
+requires an armed conversion and waits for it. With `timeoutMs == 0` it checks
+once without sleeping and returns `NoData` if the result is still pending.
+Both methods restore idle VBIAS after consuming a one-shot.
 `readOneShot()` triggers, waits, reads, and restores the desired idle VBIAS
 state under one whole-operation deadline.
 
@@ -152,8 +162,9 @@ a single threshold-code edge without hardware verification.
 
 ## Register diagnostics
 
-Validated raw access is Ready-only and is intended for diagnostics, not normal
-application control. CONFIG command bits must use typed operations.
+Validated raw access is Ready-only and intended for diagnostics. Raw CONFIG
+writes reject automatic conversion (D6), one-shot (D5), fault detection
+(D3:D2) and fault clear (D1). Use typed operations for those actions.
 `restoreWritableDefaults()` writes documented writable POR values and clears
 faults; it is not a silicon reset.
 
@@ -172,6 +183,6 @@ All helpers return a status and preserve output on failure:
 - `resistanceToCode()` and `resistanceToTemperature()`
 - `temperatureToResistance()` and `temperatureToCode()`
 
-The IEC 60751 forward function uses the C coefficient below 0 degrees C and the
-A/B branch at and above 0 degrees C. Resistance inversion uses a fixed-count
-bisection over the configured finite domain; it has no unbounded iteration.
+The Callendar-Van Dusen forward function uses the C coefficient below
+0 degrees C and the A/B branch at and above 0 degrees C. Resistance inversion
+uses fixed-count bisection over the configured finite domain.

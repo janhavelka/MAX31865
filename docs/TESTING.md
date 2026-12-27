@@ -3,7 +3,9 @@
 ## Static and native gates
 
 Install Doxygen and Graphviz (`dot`) before generating the documentation.
-CI uses Doxygen 1.9.8 and treats documentation warnings as errors.
+CI uses Doxygen 1.9.8 and treats documentation warnings as errors. The
+package check requires PlatformIO Core 6.1.19 and uses `scripts/pio.cmd`
+on Windows.
 
 ```bash
 python scripts/generate_version.py --check
@@ -40,12 +42,12 @@ clamping and post-return publication suppression, passive-health mapping, and
 explicit-only recovery. It is an integration contract test, not target or HIL
 evidence.
 
-`tools/package_manifest.txt` is the immutable release payload. The packaged
-consumer gate compares both the source tree and generated archive exactly to
-that manifest, exercises malicious archive shapes before extraction, builds a
-real native begin/configure/read/probe/end consumer, and compiles the copied
-installed `06_diagnostic_cli` example for both ESP32-S2 and ESP32-S3. It does
-not rely on repository-only include paths.
+`tools/package_manifest.txt` lists the expected package paths. The gate
+checks the selected source files and generated archive against this list
+and rejects unsafe archive entries before extraction. It runs a native
+begin/configure/read/probe/end consumer with a simulated device and compiles
+both an Arduino consumer and a copy of the installed `06_diagnostic_cli`
+example for ESP32-S2 and ESP32-S3 without repository-only include paths.
 
 The optional ESP-IDF polling probe compiles selected SDK functions on the
 host using simulated ESP32-S2 and ESP32-S3 registers. The audit records the
@@ -100,14 +102,17 @@ python tools/test_run_max31865_hil_parser.py
 python tools/run_max31865_hil.py --dry-run
 ```
 
-After flashing `ex_diagnostic_s2` or `ex_diagnostic_s3` with reviewed wiring,
-a default live capture is read-only:
+Live capture requires `pyserial` and a board running `ex_diagnostic_s2` or
+`ex_diagnostic_s3` with reviewed wiring. The default plan sends only
+observation commands after selecting machine output. On every boot, the
+firmware itself attempts `begin()` after successful transport setup. This
+can write CONFIG and thresholds and clear latched faults before capture.
 
 ```powershell
 python tools/run_max31865_hil.py --port COM6
 ```
 
-Side effects require separate opt-ins. For example:
+Enable sampling, stress and streaming separately as needed.
 
 ```powershell
 python tools/run_max31865_hil.py --port COM6 `
@@ -125,5 +130,4 @@ fault fixture by themselves.
 The runner writes raw serial, JSON, and Markdown under ignored `.pio/hil_logs/`.
 Dry-run artifacts have verdict `DRY_RUN_ONLY`. A successful live serial parse
 has verdict `SERIAL_CHECKS_PASSED_REVIEW_REQUIRED`, and every summary keeps
-`hil_accepted` false. No runner invocation or hardware result is committed in
-this repository, so the current repository contains no HIL evidence.
+`hil_accepted` false. The repository has no accepted board-run evidence.

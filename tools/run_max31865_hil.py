@@ -82,7 +82,7 @@ SAFE_DEFAULT_PLAN = (
     CommandSpec("health", "Capture initial counters and validity."),
     CommandSpec(
         "probe",
-        "Run the read-only, health-neutral desired-image consistency probe.",
+        "Check the desired register image without writing. A mismatch enters Fault.",
     ),
     CommandSpec(
         "settings",

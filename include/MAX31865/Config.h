@@ -111,7 +111,7 @@ struct MAX31865BeginConfig
     uint8_t offlineThreshold; ///< Nonzero tracked-failure threshold.
 };
 
-/** @return IEC 60751 coefficients A=3.9083e-3, B=-5.775e-7, C=-4.183e-12. */
+/** @return MAX31865 Rev. 3, p. 10 coefficients A=3.9083e-3, B=-5.775e-7, C=-4.18301e-12. */
 MAX31865RtdCoefficients max31865Iec60751Coefficients();
 /** @return Fully initialized default PT100/400-ohm RTD configuration. */
 MAX31865RtdConfig max31865DefaultRtdConfig();
@@ -124,13 +124,13 @@ MAX31865BeginConfig max31865DefaultBeginConfig();
 struct MAX31865DeviceInfo
 {
     uint8_t rawConfig; ///< Raw CONFIG byte.
-    uint16_t rawHighThresholdRegister; ///< Unshifted high-threshold register pair.
-    uint16_t rawLowThresholdRegister; ///< Unshifted low-threshold register pair.
+    uint16_t rawHighThresholdRegister; ///< Raw high-threshold bytes, code in bits 15:1.
+    uint16_t rawLowThresholdRegister; ///< Raw low-threshold bytes, code in bits 15:1.
     uint8_t rawFaultStatus; ///< Raw FAULT_STATUS byte.
     bool configurationMatches; ///< Persistent fields match the desired image.
 };
 
-/** @brief Complete live register/settings snapshot. */
+/** @brief Live CONFIG and threshold settings. Does not read the RTD registers. */
 struct MAX31865Settings
 {
     uint8_t rawConfig; ///< Raw CONFIG byte.

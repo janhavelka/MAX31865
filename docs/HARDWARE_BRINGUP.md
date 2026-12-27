@@ -82,8 +82,8 @@ power supply, firmware version/commit, compiler environment, temperature
 reference, analyzer traces, raw logs, test result, date, and reviewer. Target
 compilation or a passing host model is not HIL evidence.
 
-The optional `tools/run_max31865_hil.py` serial harness can stage bounded raw,
-JSON, and Markdown evidence from example 06. Its default plan is read-only and
-its electrical actions require explicit flags. A parser verdict is not an HIL
-acceptance decision; this repository currently contains no dated board-run
-artifact or accepted hardware result.
+The [serial harness](TESTING.md#serial-hil-evidence-runner) captures raw,
+JSON and Markdown evidence from example 06. Its default commands only observe
+the device, but example 06 calls `begin()` at startup and can clear latched
+faults before capture. The parser leaves acceptance to a reviewer. The
+repository has no accepted board-run evidence.

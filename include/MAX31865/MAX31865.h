@@ -387,7 +387,7 @@ public:
     MAX31865Status temperatureToCode(float temperatureC, uint16_t &out) const;
     /** @return Maximum one-shot conversion duration for the desired filter. */
     uint32_t singleConversionTimeMs() const;
-    /** @return Maximum continuous-conversion period for the desired filter. */
+    /** @return Later continuous period rounded up to ms, excluding the clock guard. */
     uint32_t continuousConversionTimeMs() const;
     /** @return Ceil(10.5 * external RC) + 1 ms, saturated to uint32_t. */
     uint32_t biasSettleTimeUs() const;

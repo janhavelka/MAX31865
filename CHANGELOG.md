@@ -1,9 +1,7 @@
 # Changelog
 
-All notable changes to this project are documented here.
-
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
@@ -14,118 +12,57 @@ publication is explicitly authorized.
 
 ### Added
 
-- Added a host probe against ESP-IDF 6.0.1 source. It shows that ESP32-S3
-  waits for a configuration acknowledgement before clocking a frame, which
-  prevents the proposed polling adapter from guaranteeing a finite callback.
-  [SDK audit](https://github.com/janhavelka/MAX31865/blob/08a05deb5a7101fc1384de7ef181a94e50f83e23/docs/ESP_IDF.md#esp-idf-601-polling-audit)
-- Framework-neutral, noncopyable synchronous `MAX31865` driver with borrowed
-  `MAX31865Transport` callbacks and zero-I/O construction, destruction, and
-  `end()`.
-- Guarded Arduino SPI/GPIO/timing adapter with caller-owned SPI initialization,
-  wiring, settings, lifetime, and optional shared-bus arbitration.
-- Complete status-first lifecycle, desired/observed configuration model,
-  passive health snapshot, saturating transport/sample/fault counters, explicit
-  `probe()` and manual `recover()`.
-- Typed 2-/3-/4-wire, 50/60 Hz, VBIAS, one-shot, continuous, DRDY/elapsed-ready,
-  raw-register diagnostic, threshold, and automatic/manual fault-cycle APIs.
-- PT100, PT1000, and custom RTD/RREF support with bounded IEC 60751 and custom
-  monotonic Callendar-Van Dusen conversion helpers.
-- Audited command table and standalone protocol codec covering all eight
-  registers, defined-bit verification masks, 15-bit RTD/threshold encoding, and
-  documented timing limits.
-- Six focused Arduino examples, including a self-contained table-driven
-  diagnostic CLI with fixed storage, exact confirmation, stable machine
-  records, cooperative finite jobs, and transport counters.
-- Independent native device model, scripted transport/failure injection, strict
-  public API/protocol/deadline/conversion/fault/CVD/CLI tests, sanitizer runners,
-  and event-transcript overflow guards.
-- Exact-pinned ESP32-S2/S3 PlatformIO matrix, core-only ESP-IDF component
-  metadata, deterministic version generation, strict header/framework checks,
-  warning-clean Doxygen, immutable package manifest, archive-safety tests, and
-  clean installed-consumer builds.
-- Architecture, Arduino, ESP-IDF callback, CLI, bringup, testing, limitations,
-  repository-contract, and official-data-sheet audit documentation.
+- Synchronous C++17 driver with application-owned SPI, GPIO, clocks and
+  optional bus arbitration. The core exposes explicit operation status,
+  passive health, saturating counters and manual recovery.
+- One-shot and continuous acquisition with optional DRDY, 2-/3-/4-wire
+  selection, 50/60 Hz filtering, idle bias control and typed register access.
+- PT100, PT1000 and custom RTD scaling, bounded Callendar–Van Dusen
+  conversion, raw/ohm/temperature thresholds and automatic and manual
+  fault detection.
+- Arduino adapter and six ESP32-S2/S3 examples, including a standalone
+  diagnostic CLI with bounded jobs and machine-readable records.
+- Core-only ESP-IDF component and an [SDK polling audit](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit)
+  documenting why the proposed native adapter remains archived.
+- Native device model, transport failure injection, public API and
+  integration tests, sanitizer builds, installed-package checks and an
+  offline-tested serial evidence collector.
 
 ### Changed
 
-- Unified author, copyright and contact metadata: THYMOS Solution s.r.o.,
-  Jan Havelka, info@thymos.cz.
-- SPI host configuration, pins, task ownership, serialization, retry policy,
-  logging, persistence, and machine safety are application responsibilities;
-  the core owns only bounded chip-level transactions and state.
-- Every Arduino example now selects its physical wire mode and 50/60 Hz notch
-  explicitly in application-owned configuration; CLI wiring evidence records
-  both selections and the selected SPI clock.
-- Every fallible public operation returns `MAX31865Status`; validation and
-  ordinary not-ready results remain health-neutral while transport/device
-  failures use one common tracked path.
-- Fresh-result handling now distinguishes buffered data from a newly armed
-  conversion and uses wired DRDY exclusively when present. Without DRDY,
-  elapsed overrun estimates follow the original conversion schedule.
-- Split and composite one-shot reads restore the configured idle VBIAS image
-  before reporting `Ready`; ambiguous CS/transfer outcomes require bounded
-  quarantine and explicit recovery.
-- Diagnostic settings reads avoid RTD registers so they do not acknowledge
-  DRDY; full register dumps explicitly document that side effect.
+- Applications select pins, wire mode, notch and fitted component values.
+  They own scheduling, serialization, retries and recovery policy.
+- Settings reads avoid RTD registers. Immediate reads and full dumps can
+  acknowledge DRDY. CLI wiring output reports the startup configuration.
+- Consolidated the integration guides, timing guidance and audit decisions.
+  The Arduino quick start now takes a measurement and checks its status.
 
 ### Fixed
 
-- Prevented continuous polling without DRDY from publishing a conversion
-  twice after a late read. The first wait remains 56/67 ms at 60/50 Hz.
-  Consuming an RTD frame, including an immediate read, starts a 19/22 ms
-  guard. This may skip early conversions. Overrun estimates keep their
-  original cadence. A consumed voltage-fault frame no longer masks D2
-  rechecks. The driver preserves estimated overruns up to the first
-  observed halt and starts the full first wait as soon as it observes
-  D2 clear, including through `readFaultStatus()`.
-- Managed SPI sessions now enforce the whole-operation deadline before and
-  after lock, CS, transfer, timing, and unlock boundaries; an already-uncertain
-  CS is driven high while the shared bus is still owned even when lock
-  acquisition consumes the remaining deadline.
-- Transport callback results now preserve only documented role statuses,
-  replace null messages with static fallbacks, retain unexpected original
-  codes in `detail`, and distinguish action-free `InvalidState` from a failed
-  required CS deassertion.
-- Rejected lifecycle/argument requests no longer sample the transport clock,
-  health timestamps use the captured operation start, and timeout zero means
-  one immediate no-wait attempt. `readSingle(0)` checks readiness once and
-  returns health-neutral `NoData` without sleeping when no result is ready.
-- Manual fault detection waits both internal step-1 phases plus at least five
-  external RC time constants, resolves interrupted manual cycles, and never
-  reports `Ready` while FORCE- may remain open.
-- Automatic fault detection rejects external RC constants above 100 us and all
-  diagnostic cycles clear stale latched faults before reporting fresh results.
-- Threshold LSB D0 is treated as data-sheet-defined don't-care during
-  verification.
-- Starting a conversion first acknowledges stale RTD data and proves wired
-  DRDY returned high, preventing an old low level from satisfying a new start.
-- The first continuous conversion uses the one-shot maximum. Later reads
-  use the continuous period with a separate guard when DRDY is absent.
-- Cleanup preserves the primary failure, performs only a finite zero-wait
-  safety sequence after deadline expiry, commits caller outputs and sample
-  timestamps only after a successful required restore, and retains timeout
-  provenance inside nested/composite `RestoreFailed` results.
-- Required sleeps are rechecked at their final callback boundary, preventing
-  callback-owned waiting from starting after the remaining budget is consumed;
-  late readiness/timestamp observations cannot publish a sample as successful.
-- Callendar-Van Dusen conversion rejects values outside the configured domain,
-  round-trips float endpoints and maximum ADC codes, and accepts valid custom
-  curves with zero-valued polynomial terms.
-- Read-only probe no longer writes threshold registers or changes health/last
-  operation, avoiding false latched threshold faults during acquisition.
-- Excluded `CLAUDE.md` from the PlatformIO export and ESP-IDF component archive.
-- Documentation CI installs Graphviz for diagrams and selects the root README
-  by path so Doxygen 1.9.8 generates a single main page.
-- Removed an extra trailing blank line in `Protocol.h` that failed the
-  committed-tree whitespace check.
-- Stop recompiling the framework whenever the commit or worktree status
-  changes: `generate_version.py` also runs as a `post:` script and adds the
-  diagnostic CLI commit and status to project sources only.
+- A late continuous read without DRDY could publish one conversion twice.
+  At 60/50 Hz the first wait is 56/67 ms. Each consumed RTD frame starts
+  a 19/22 ms guard, even after an immediate read or a committed timeout.
+  Overrun estimates retain the original cadence.
+- Voltage-fault handling accounts for elapsed periods through the first
+  observed D2 halt, freezes the estimate during the halt and restarts the
+  full first interval on the first observed clear.
+- SPI, readiness and cleanup share a finite deadline. Ambiguous transfers
+  and lost CS control require explicit recovery. Late frames preserve
+  caller outputs, and cleanup retains the original failure and timeout evidence.
+- Conversion starts flush stale RTD data. One-shot reads restore idle bias
+  before returning to `Ready`. A readiness timeout leaves the result armed.
+- Fault cycles clear old latches, enforce the automatic-cycle RC limit and
+  wait for both manual step-1 phases and external settling. Threshold
+  verification ignores the undefined low bit.
+- Callendar–Van Dusen conversion checks the configured domain, including
+  endpoints and custom curves with zero-valued polynomial terms.
+- `probe()` checks register consistency without writing thresholds or
+  changing counters and last-operation status.
 
 ### Removed
 
-- Direct Arduino, global SPI, FreeRTOS mutex, GPIO, and bus-initialization
-  ownership from the core driver.
-- Pre-release bool/error-side-channel APIs, legacy monolithic examples/CLI,
-  dynamic `String` parsing, and reset terminology that implied nonexistent
-  MAX31865 reset hardware or a software-reset command.
+- Legacy boolean error APIs, driver-owned platform resources and reset
+  operations unsupported by the device.
+- Completed work instructions and obsolete native integration plans. The
+  [audit decisions](https://github.com/janhavelka/MAX31865/blob/main/docs/README.md#audit-findings)
+  retain the evidence and outstanding hardware requirements.
