@@ -75,7 +75,9 @@ publication is explicitly authorized.
   Consuming an RTD frame, including an immediate read, starts a 19/22 ms
   guard. This may skip early conversions. Overrun estimates keep their
   original cadence. A consumed voltage-fault frame no longer masks D2
-  rechecks.
+  rechecks. The driver preserves estimated overruns up to the first
+  observed halt and starts the full first wait as soon as it observes
+  D2 clear, including through `readFaultStatus()`.
 - Managed SPI sessions now enforce the whole-operation deadline before and
   after lock, CS, transfer, timing, and unlock boundaries; an already-uncertain
   CS is driven high while the shared bus is still owned even when lock

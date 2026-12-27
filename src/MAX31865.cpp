@@ -1855,6 +1855,35 @@ void MAX31865::updateTimedReadiness(uint32_t nowMs)
     _nextReadyMs += completions * period;
 }
 
+MAX31865Status MAX31865::updateTimedHalt(
+    bool halted, MAX31865OperationContext &operation)
+{
+    if (halted == _timedReadinessHalted)
+    {
+        return MAX31865Status::Ok();
+    }
+    if (halted)
+    {
+        if (!_continuous)
+        {
+            // A one-shot has no cadence to advance or clock to sample.
+            _timedReadinessHalted = true;
+            return MAX31865Status::Ok();
+        }
+        // Include nominal periods that elapsed during the status read.
+        updateTimedReadiness(_transport.nowMs(_transport.user));
+        _timedReadinessHalted = true;
+    }
+    else
+    {
+        // Only the first observed clear starts a new conversion horizon.
+        scheduleFirstResult();
+    }
+    return deadlineExpired(operation)
+        ? timeoutStatus(MAX31865Error::OperationTimeout, operation)
+        : MAX31865Status::Ok();
+}
+
 void MAX31865::tick(uint32_t nowMs)
 {
     if (_state == MAX31865State::Converting &&
@@ -2289,8 +2318,7 @@ void MAX31865::recordFaultObservation(
 
 MAX31865Status MAX31865::readFaultStatusInternal(
     MAX31865FaultStatus &out,
-    MAX31865OperationContext &operation,
-    bool countObservation)
+    MAX31865OperationContext &operation)
 {
     uint8_t raw = 0U;
     MAX31865Status status = readRegistersInternal(
@@ -2299,24 +2327,26 @@ MAX31865Status MAX31865::readFaultStatusInternal(
     {
         return status;
     }
-    const MAX31865FaultStatus candidate = decodeFaultStatus(raw);
+    // Keep the decoded evidence even if timing bookkeeping crosses the
+    // deadline. Public callers commit their local result only on success
+    // or DeviceFault.
+    out = decodeFaultStatus(raw);
     _hasLastFaultStatus = true;
-    _lastFaultStatus = candidate.raw;
-    if (_continuous && !_transport.capabilities.hasDrdy &&
-        candidate.overUnderVoltage)
+    _lastFaultStatus = out.raw;
+    recordFaultObservation(out);
+    if (_continuous && !_transport.capabilities.hasDrdy)
     {
-        _timedReadinessHalted = true;
+        status = updateTimedHalt(out.overUnderVoltage, operation);
+        if (!status.ok())
+        {
+            return status;
+        }
     }
-    if (countObservation)
-    {
-        recordFaultObservation(candidate);
-    }
-    out = candidate;
-    return candidate.any()
+    return out.any()
         ? MAX31865Status::Error(
               MAX31865Error::DeviceFault,
               "MAX31865 fault status is asserted",
-              candidate.raw)
+              out.raw)
         : MAX31865Status::Ok();
 }
 
@@ -2482,7 +2512,7 @@ MAX31865Status MAX31865::flushRtdReadyState(
         // voltage condition is present. Starting D5/D6 in that state would
         // create a conversion which the data sheet says the ADC will halt.
         MAX31865FaultStatus fault{};
-        status = readFaultStatusInternal(fault, operation, true);
+        status = readFaultStatusInternal(fault, operation);
         if (!status.ok() && status.code != MAX31865Error::DeviceFault)
         {
             // D0 is already authoritative evidence of a faulted RTD frame even
@@ -2624,7 +2654,6 @@ MAX31865Status MAX31865::dataReadyInternal(
         return MAX31865Status::Ok();
     }
 
-    const bool wasTimedHalted = _timedReadinessHalted;
     const uint32_t readinessNowMs = _transport.nowMs(_transport.user);
     updateTimedReadiness(readinessNowMs);
     if (deadlineExpired(operation))
@@ -2633,7 +2662,7 @@ MAX31865Status MAX31865::dataReadyInternal(
     }
     // A consumed fault frame clears the latch. A known D2 halt must
     // still be checked so an observed clear can restart the full horizon.
-    if (!wasTimedHalted && (!_readyLatched || _readGuardActive))
+    if (!_timedReadinessHalted && (!_readyLatched || _readGuardActive))
     {
         out = false;
         return MAX31865Status::Ok();
@@ -2652,27 +2681,24 @@ MAX31865Status MAX31865::dataReadyInternal(
     const MAX31865FaultStatus observed = decodeFaultStatus(rawFault);
     _hasLastFaultStatus = true;
     _lastFaultStatus = observed.raw;
-    if ((rawFault & max31865_cmd::FAULT_OVER_UNDER_VOLTAGE) != 0U)
+    if (observed.overUnderVoltage)
     {
         recordFaultObservation(observed);
-        _timedReadinessHalted = true;
+    }
+    status = updateTimedHalt(observed.overUnderVoltage, operation);
+    if (!status.ok())
+    {
+        return status;
+    }
+    if (observed.overUnderVoltage)
+    {
         out = false;
         return MAX31865Status::Error(
             MAX31865Error::DeviceFault,
             "voltage fault halted elapsed-time conversion readiness",
             rawFault);
     }
-    if (wasTimedHalted)
-    {
-        // The ADC may only just have resumed after a D2 condition/clear. The
-        // old nominal latch is stale; require a fresh guarded full horizon.
-        scheduleFirstResult();
-        out = false;
-        return deadlineExpired(operation)
-            ? timeoutStatus(MAX31865Error::OperationTimeout, operation)
-            : MAX31865Status::Ok();
-    }
-    out = true;
+    out = _readyLatched;
     return MAX31865Status::Ok();
 }
 
@@ -3432,20 +3458,19 @@ MAX31865Status MAX31865::readSampleInternal(
     if (faultFlag)
     {
         MAX31865FaultStatus fault{};
-        status = readFaultStatusInternal(fault, operation, true);
+        status = readFaultStatusInternal(fault, operation);
+        if (!fault.any())
+        {
+            // RTD D0 proves a fault even if the category read failed or
+            // returned no documented bits. Count each observation once.
+            saturatingIncrement(_faultObservationCount);
+        }
         if (!status.ok() && status.code != MAX31865Error::DeviceFault)
         {
             saturatingIncrement(_sampleFrameFailureCount);
             saturatingIncrement(_droppedSampleCount);
-            // RTD D0 already proves one fault observation even if the
-            // category-register transaction fails.
-            saturatingIncrement(_faultObservationCount);
             const MAX31865Status consumption = consumeConversion();
             return consumption.ok() ? status : consumption;
-        }
-        if (!fault.any())
-        {
-            saturatingIncrement(_faultObservationCount);
         }
         candidate.faultStatus = fault;
         candidate.flags = static_cast<uint8_t>(
@@ -3731,7 +3756,7 @@ MAX31865Status MAX31865::readFaultStatus(
     MAX31865FaultStatus candidate{};
     if (status.ok())
     {
-        status = readFaultStatusInternal(candidate, operation, true);
+        status = readFaultStatusInternal(candidate, operation);
     }
     if (status.ok() || status.code == MAX31865Error::DeviceFault)
     {
@@ -3822,7 +3847,7 @@ MAX31865Status MAX31865::runAutomaticFaultDetection(
     }
     if (status.ok())
     {
-        status = readFaultStatusInternal(candidate, operation, true);
+        status = readFaultStatusInternal(candidate, operation);
     }
 
     if (sequenceEntered)
@@ -3978,7 +4003,7 @@ MAX31865Status MAX31865::runManualFaultDetection(
     }
     if (status.ok())
     {
-        status = readFaultStatusInternal(candidate, operation, true);
+        status = readFaultStatusInternal(candidate, operation);
     }
 
     if (sequenceEntered)

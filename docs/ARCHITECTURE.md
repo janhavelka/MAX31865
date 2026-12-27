@@ -113,8 +113,10 @@ becomes eligible at 119 ms. The nominal cadence still advances to 128 ms.
 
 An acknowledged RTD read starts the guard even if it was immediate,
 faulted or too late to publish. A readiness check alone never consumes a
-result. Observing D2 suspends elapsed overrun estimates. When readiness
-observes D2 clear, the driver restarts the full first deadline.
+result. The first observation of D2 counts elapsed periods up to the halt
+and freezes the overrun estimate. The first observation of D2 clear
+starts a full 56/67 ms wait, even if `readFaultStatus()` sees the clear
+before the next poll. Later clear readings leave that deadline unchanged.
 `tick()` only advances local bookkeeping. Service elapsed timing at least
 once per signed half-range (intervals below 2^31 ms). Conservative waits
 can skip conversions. Applications own buffering and DRDY edge capture.

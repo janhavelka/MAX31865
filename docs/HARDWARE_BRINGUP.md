@@ -49,11 +49,15 @@ settling, then the expected maximum conversion interval: 55 ms for 60 Hz or
 66 ms for 50 Hz. Compare raw code and resistance with precision-resistor inputs
 before trusting temperature conversion.
 
-For continuous mode, the first result uses the single-conversion maximum;
-later maximum periods are 18 ms at 60 Hz and 21 ms at 50 Hz. With DRDY wired,
-the library uses the pin exclusively. Verify DRDY goes low on completion and
-returns high when RTD data is read. Without DRDY, verify elapsed-time behavior
-under scheduler load.
+For continuous mode, the first result uses the single-conversion maximum.
+Later maxima are 17.6 ms at 60 Hz and 21 ms at 50 Hz
+([Rev. 3, pp. 3–4, Note 5](DATASHEET_AUDIT.md#conversion-and-settling-audit)).
+With DRDY wired, verify the pin goes low on completion and returns high
+when RTD data is read. Without DRDY, the driver rounds 17.6 ms up to
+18 ms and adds a 1 ms clock guard at either filter setting. Under
+scheduler load, use the driver's millisecond clock to check that the
+first fresh read waits at least 56/67 ms from start at 60/50 Hz. Check
+that later fresh reads wait at least 19/22 ms after the last RTD read.
 
 ## Fault checks
 

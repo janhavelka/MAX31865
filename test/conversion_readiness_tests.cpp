@@ -979,6 +979,96 @@ bool explicitD2ObservationSuspendsElapsedAccounting()
     CHECK(fixture.advanceTo(200U, true));
     CHECK_EQ(overruns, fixture.driver.health().overrunCount);
     CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.poll(sample).code);
+
+    // Simulate an explicit status read observing D2 clear. The first
+    // readiness query must not start a second 56 ms wait.
+    device.setFaultInputs(0U);
+    device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
+    CHECK(fixture.driver.readFaultStatus(fault, 20U).ok());
+    CHECK(!fault.overUnderVoltage);
+    CHECK(fixture.advanceTo(255U, true));
+    // Repeated clear readings must leave the original deadline intact.
+    device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
+    CHECK(fixture.driver.readFaultStatus(fault, 20U).ok());
+    CHECK(fixture.checkGuarded());
+    CHECK(fixture.advanceTo(256U));
+    device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
+    bool ready = false;
+    CHECK(fixture.driver.dataReady(ready).ok());
+    CHECK(ready);
+    CHECK_EQ(3U, device.conversionCount());
+    CHECK_EQ(overruns, fixture.driver.health().overrunCount);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
+
+bool lateD2ObservationPreservesPreHaltOverruns()
+{
+    const bool options[] = {false, true};
+    for (bool immediate : options)
+    {
+        ContinuousFixture fixture;
+        CHECK(fixture.start());
+        CHECK(fixture.advanceTo(100U));
+        auto &device = fixture.scripted.device();
+        CHECK_EQ(3U, device.conversionCount());
+        device.setFaultInputs(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        MAX31865FaultStatus fault{};
+        MAX31865Sample sample{};
+        const auto status = immediate ? fixture.driver.readSample(sample)
+                                      : fixture.driver.readFaultStatus(fault, 20U);
+        CHECK_EQ(MAX31865Error::DeviceFault, status.code);
+        // The 56, 74 and 92 ms deadlines elapsed before the first observation.
+        CHECK_EQ(2U, fixture.driver.health().overrunCount);
+        CHECK(fixture.advanceTo(200U, true));
+        CHECK_EQ(2U, fixture.driver.health().overrunCount);
+        CHECK(fixture.driver.stop(20U).ok());
+    }
+    return true;
+}
+
+bool d2BookkeepingHonorsTheStatusReadDeadline()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    auto &transport = fixture.scripted;
+    MAX31865FaultStatus fault{};
+    // Measure the normal frame so only the extra clock read on D2 is late.
+    const uint32_t before = transport.nowMsCallCount();
+    CHECK(fixture.driver.readFaultStatus(fault, 5U).ok());
+    const uint32_t frameCalls = transport.nowMsCallCount() - before;
+    transport.device().setFaultInputs(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    transport.setNowMsAdvanceUsOnCall(
+        transport.nowMsCallCount() + frameCalls + 1U, 5000U);
+    CHECK_EQ(MAX31865Error::OperationTimeout,
+             fixture.driver.readFaultStatus(fault, 5U).code);
+    CHECK(!fault.any());
+    const auto health = fixture.driver.health();
+    CHECK_EQ(1U, health.operationTimeoutCount);
+    CHECK_EQ(1U, health.faultObservationCount);
+    CHECK_EQ(1U, health.voltageFaultObservationCount);
+    CHECK(fixture.advanceTo(100U, true));
+    CHECK_EQ(0U, fixture.driver.health().overrunCount);
+    CHECK(fixture.driver.stop(20U).ok());
+    return true;
+}
+
+bool d2ReadinessIncludesTimeSpentWaitingForTheBus()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(73U));
+    auto &transport = fixture.scripted;
+    transport.device().setFaultInputs(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    transport.resetLog();
+    CHECK(transport.addFailure(makeTimedSuccess(EventKind::LockBus, 1U, 1000U)));
+    bool ready = true;
+    CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.dataReady(ready).code);
+    CHECK(ready); // Output is preserved on failure.
+    CHECK_EQ(74U, transport.nowMs() - fixture.startMs);
+    CHECK_EQ(1U, fixture.driver.health().overrunCount);
+    CHECK(fixture.advanceTo(200U, true));
+    CHECK_EQ(1U, fixture.driver.health().overrunCount);
     CHECK(fixture.driver.stop(20U).ok());
     return true;
 }
@@ -1392,6 +1482,12 @@ int main()
          recoveryRollbackPreservesGuardAndRestartResetsTiming},
         {"explicit D2 observation freezes elapsed accounting",
          explicitD2ObservationSuspendsElapsedAccounting},
+        {"late D2 observation preserves pre-halt overruns",
+         lateD2ObservationPreservesPreHaltOverruns},
+        {"D2 bookkeeping honors status deadline",
+         d2BookkeepingHonorsTheStatusReadDeadline},
+        {"D2 readiness accounts through bus wait",
+         d2ReadinessIncludesTimeSpentWaitingForTheBus},
         {"consumed D2 frame preserves halt and resume",
          consumedD2FrameCannotHideHaltOrResume},
         {"no-DRDY D2 one-shot quarantine",

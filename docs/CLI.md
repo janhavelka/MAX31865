@@ -92,16 +92,19 @@ job active forever. The ceiling is
 (1 + ceil(continuous_ms / interval_ms))`; reaching it before the sample target
 ends the job with `reason=attempt_limit`. `elapsed_guard_ms` is 1 when DRDY is
 absent (covering the millisecond clock-quantization guard) and 0 when wired
-DRDY provides the completion proof. The extra attempt for each later
-sample covers the post-read guard without DRDY. For example, with the
-60 Hz notch, a 1 ms interval and immediate first service, the attempt
-limit for three samples is 95. With negligible callback time, results
-can arrive at 56, 75 and 94 ms. `stress` validates Ready before
-creating the job and runs at most one `readOneShot()` per service step. Both
-keep attempt/success/failure/no-data counts, the attempt limit, and the first
-  failure status. Completion, `cancel confirm`, or `stop confirm` runs bounded
-  cleanup whenever the job owns continuous conversion or left the driver
-  outside Ready (including an armed timed-out stress one-shot).
+DRDY provides the completion proof. For example, with the 60 Hz notch,
+no DRDY, a 1 ms interval and immediate first service, the limit for
+three samples is 95. With negligible callback time, the extra attempt
+per later sample covers the guard and results arrive at 56, 75 and 94 ms.
+The guard starts after the read. A transfer that crosses a millisecond
+boundary can therefore exhaust this tight attempt budget.
+
+`stress` validates Ready before creating the job and runs at most one
+`readOneShot()` per service step. Both jobs track attempts, successes,
+failures, no-data responses, the attempt limit and the first failure status.
+Completion, `cancel confirm` or `stop confirm` runs bounded cleanup whenever
+the job owns continuous conversion or left the driver outside Ready
+(including an armed timed-out stress one-shot).
 
 While a job is active, the command table permits only explicitly marked
 inspection/control commands. Other device/configuration commands are rejected

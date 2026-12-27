@@ -237,7 +237,10 @@ public:
     /** @{ */
     /**
      * @brief Read/decode latched fault status; asserted bits return DeviceFault.
-     * @param[out] out Committed after a complete status frame.
+     * @note In continuous mode without DRDY, observing a voltage fault
+     * suspends elapsed overrun estimates. Observing D2 clear restarts the
+     * full first-conversion wait.
+     * @param[out] out Committed on success or DeviceFault.
      * @param timeoutMs Zero permits one immediate attempt; otherwise the
      * nonzero whole-operation deadline.
      */
@@ -462,8 +465,7 @@ private:
     MAX31865Status clearFaultsInternal(MAX31865OperationContext &operation);
     MAX31865Status readFaultStatusInternal(
         MAX31865FaultStatus &out,
-        MAX31865OperationContext &operation,
-        bool countObservation);
+        MAX31865OperationContext &operation);
     MAX31865Status waitForFaultCycle(
         MAX31865OperationContext &operation);
     MAX31865Status resolveFaultCycleInternal(
@@ -490,6 +492,8 @@ private:
     void disarmConversion();
     void scheduleFirstResult();
     void updateTimedReadiness(uint32_t nowMs);
+    MAX31865Status updateTimedHalt(
+        bool halted, MAX31865OperationContext &operation);
     void commitSample(MAX31865Sample &out, MAX31865Sample &candidate);
 
     MAX31865Status finishOperation(
