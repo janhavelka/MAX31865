@@ -83,11 +83,10 @@ Attempting to write to a read-only register results in no change to that registe
 
 ## Transaction-Triggered Side Effects
 
-When the conversion mode is `Normally Off`, writing 1 to the 1-shot bit starts a conversion. The conversion is triggered when CS goes high after writing 1 to the bit. [Source: MAX31865 RTD-to-Digital Converter, p. 13]
-
-If a multibyte write is used for the 1-shot bit, the conversion is triggered when CS goes high at the end of the transaction. [Source: MAX31865 RTD-to-Digital Converter, p. 13]
-
-If VBIAS is on as selected by the Configuration register, the RTD voltage is sampled when CS goes high and conversion begins. [Source: MAX31865 RTD-to-Digital Converter, p. 13]
+In Normally Off mode, writing CONFIG D5 = 1 requests a one-shot. The rising
+CS edge at the end of the transaction triggers it, including for a multibyte
+write. With VBIAS enabled, the device samples the RTD voltage at that edge.
+[MAX31865 Rev. 3, p. 13, 1-Shot (D5)]
 
 The automatic fault-detection cycle time in the electrical table is measured from CS high to cycle complete. [Source: MAX31865 RTD-to-Digital Converter, p. 3]
 

@@ -37,6 +37,7 @@ void setup()
     {
         return;
     }
+    // Trace CS through GPIO setup and the first frame to check for low pulses.
     status = max31865ArduinoConfigureControlPins(backend);
     if (!example_status::report("control pins", status))
     {

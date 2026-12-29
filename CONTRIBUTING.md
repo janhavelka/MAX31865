@@ -4,7 +4,7 @@ Keep changes focused, deterministic, and covered at the same public boundary
 they affect. Preserve caller ownership of SPI, pins, scheduling, and policy.
 
 Before opening a pull request, run the static checks and native/sanitizer suites
-listed in <a href="docs/TESTING.md">the testing guide</a>, build every ESP32-S2/S3 example,
+listed in [the testing guide](docs/TESTING.md), build every ESP32-S2/S3 example,
 run the packaged-consumer check, generate warning-clean Doxygen, and keep
 `git diff --check` clean.
 

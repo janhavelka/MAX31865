@@ -851,6 +851,44 @@ bool preTransferFailurePreservesPendingResult()
     return true;
 }
 
+bool uncertainContinuousReadRequiresRecovery()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start());
+    CHECK(fixture.advanceTo(73U));
+    auto &transport = fixture.scripted;
+    const auto acks = transport.device().rtdReadAcknowledgeCount();
+    transport.resetLog();
+    // FAULT_STATUS succeeds. The RTD read reaches the device but the
+    // transport cannot confirm completion to the driver.
+    CHECK(transport.addFailure(makeFailure(
+        EventKind::Transfer, 2U, MAX31865Error::SpiTransferFailed,
+        FailureEffect::Applied)));
+    MAX31865Sample sample{};
+    sample.rawCode = 123U;
+    CHECK_EQ(MAX31865Error::SpiTransferFailed, fixture.driver.poll(sample).code);
+    CHECK_EQ(acks + 1U, transport.device().rtdReadAcknowledgeCount());
+    const auto health = fixture.driver.health();
+    CHECK_EQ(MAX31865State::Fault, health.state);
+    CHECK_EQ(MAX31865DriverState::OFFLINE, health.driverState);
+    CHECK_EQ(1U, health.droppedSampleCount);
+    CHECK_EQ(0U, health.sampleFrameSuccessCount);
+    CHECK(!health.hasLastSampleTimestamp);
+    CHECK_EQ(123U, sample.rawCode);
+
+    CHECK(fixture.advanceTo(92U, true));
+    const auto events = transport.eventCount();
+    CHECK_EQ(MAX31865Error::ConfigurationUnknown,
+             fixture.driver.poll(sample).code);
+    CHECK_EQ(events, transport.eventCount());
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK(!transport.device().conversionRunning());
+    CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+    CHECK_EQ(123U, sample.rawCode);
+    return true;
+}
+
 bool rejectedFramesStillConsumeAConversion()
 {
     const MAX31865Error errors[] = {
@@ -1522,6 +1560,8 @@ int main()
          committedTimeoutUsesPostTransferGuard},
         {"pre-transfer failure leaves result pending",
          preTransferFailurePreservesPendingResult},
+        {"uncertain continuous RTD read requires explicit recovery",
+         uncertainContinuousReadRequiresRecovery},
         {"rejected frames consume elapsed readiness",
          rejectedFramesStillConsumeAConversion},
         {"elapsed guard retires across wrap and long service",

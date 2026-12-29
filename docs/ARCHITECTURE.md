@@ -50,8 +50,11 @@ needs its mandatory FORCE- settling time therefore remains explicitly `Fault`
 until `recover(timeout)` receives a new caller-owned deadline. During
 `begin()`, the optional `powerReadyDelayMs` sleep occurs before the default
 protocol deadline starts.
-The core checks time at callback boundaries and cannot interrupt a blocked
-callback. The transport must bound its own work.
+The core cannot interrupt a blocked callback. The transport must bound its
+own work. For a settling wait split across `sleepMs` and `delayUs`, the core
+checks the budget again after waking. It skips the fractional delay and
+reports a timeout if the remaining budget cannot cover that rounded
+millisecond before the deadline.
 
 On reads that accept timeout zero, lock and transfer callbacks receive zero
 and no readiness sleep is allowed. One call can still require several

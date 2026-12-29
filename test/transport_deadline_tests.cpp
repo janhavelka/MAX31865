@@ -589,6 +589,31 @@ bool probeIsHealthNeutralAndPreservesLastOperation()
     return true;
 }
 
+bool failedProbeLosesCsAuthorityWithoutTrackingTheFailure()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.resetLog();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::ChipSelectDeassert, 1U, MAX31865Error::ChipSelectFailed)));
+    const auto before = fixture.driver.health();
+    MAX31865DeviceInfo info{};
+    info.rawConfig = 0xA5U;
+    CHECK_EQ(MAX31865Error::ChipSelectFailed, fixture.driver.probe(info).code);
+    CHECK_EQ(0xA5U, info.rawConfig);
+    const auto after = fixture.driver.health();
+    CHECK_EQ(MAX31865State::Fault, after.state);
+    CHECK_EQ(MAX31865DriverState::OFFLINE, after.driverState);
+    CHECK(!after.configurationKnown);
+    CHECK_EQ(before.chipSelectFailureCount, after.chipSelectFailureCount);
+    CHECK_EQ(before.trackedSuccessCount, after.trackedSuccessCount);
+    CHECK_EQ(before.trackedFailureCount, after.trackedFailureCount);
+    CHECK_EQ(before.consecutiveFailures, after.consecutiveFailures);
+    CHECK_EQ(before.lastOperation.code, fixture.driver.lastOperationStatus().code);
+    CHECK(fixture.driver.recover(100U).ok());
+    return true;
+}
+
 bool oneTransactionHasCanonicalCsLockAndDelayOrdering()
 {
     DriverFixture fixture;
@@ -2154,6 +2179,8 @@ int main()
         {"recover after failed begin", failedBeginRetainsBindingForExplicitRecovery},
         {"health failure streak", failureStreakTransitionsDegradedOfflineAndBackToReady},
         {"probe health-neutral status", probeIsHealthNeutralAndPreservesLastOperation},
+        {"probe CS failure preserves accounting",
+         failedProbeLosesCsAuthorityWithoutTrackingTheFailure},
         {"canonical transaction transcript",
          oneTransactionHasCanonicalCsLockAndDelayOrdering},
         {"remaining deadline", remainingDeadlineIsPassedToCallbacks},

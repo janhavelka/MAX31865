@@ -6,6 +6,7 @@ static constexpr uint8_t LOW = 0U;
 static constexpr uint8_t HIGH = 1U;
 static constexpr uint8_t INPUT = 0U;
 static constexpr uint8_t OUTPUT = 1U;
+static constexpr uint8_t INPUT_PULLUP = 5U;
 
 #if defined(CONFIG_IDF_TARGET_ESP32S2)
 static constexpr int GPIO_PIN_COUNT = 47;

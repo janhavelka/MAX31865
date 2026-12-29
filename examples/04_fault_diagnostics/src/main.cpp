@@ -88,8 +88,7 @@ void setup()
     else
     {
         Serial.println(
-            "Automatic cycle skipped: fitted external RC exceeds 100 us; "
-            "the data sheet requires manual timing.");
+            "The driver requires manual timing for external RC above 100 us.");
     }
 
     example_status::printHealth(rtd.health());

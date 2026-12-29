@@ -228,7 +228,8 @@ bool defaultRtdAndDeviceConfigurationIsFullyInitialized()
         max31865Iec60751Coefficients();
     CHECK_NEAR(3.90830e-3F, coefficients.a, 1.0e-9F);
     CHECK_NEAR(-5.77500e-7F, coefficients.b, 1.0e-12F);
-    CHECK_NEAR(-4.18301e-12F, coefficients.c, 1.0e-16F);
+    // Keep the Rev. 3 default distinct from IEC 60751:2022's -4.183e-12.
+    CHECK_EQ(-4.18301e-12F, coefficients.c);
 
     const MAX31865RtdConfig rtd = max31865DefaultRtdConfig();
     CHECK_NEAR(400.0F, rtd.referenceResistorOhms, 0.0F);

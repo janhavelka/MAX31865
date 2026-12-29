@@ -40,10 +40,12 @@ the adapter rejects zero or values above 5 MHz. Arduino keeps bit order and mode
 opaque, so MSB-first and mode 1/3 remain an application-visible contract.
 SCK, MISO, MOSI, and active-low CS are required and distinct; DRDY may be
 `MAX31865_PIN_UNUSED`. A successful bind or rebind clears `pinsConfigured`.
-`max31865ArduinoConfigureControlPins()` requests CS high before enabling its
-output and configures DRDY as a plain input. Check actual CS behavior on the
-board because the GPIO calls provide no physical readback. The helper leaves
-SCK/MISO/MOSI and any pins from an earlier binding alone.
+`max31865ArduinoConfigureControlPins()` selects `INPUT_PULLUP` for CS, writes
+HIGH, then selects OUTPUT. [Arduino-ESP32 3.3.11 GPIO](https://github.com/espressif/arduino-esp32/blob/3.3.11/cores/esp32/esp32-hal-gpio.c#L109-L187)
+requires GPIO registration before `digitalWrite()` can preload the latch.
+DRDY uses a plain input. The helper leaves SCK/MISO/MOSI and any pins from
+an earlier binding alone. Check CS on the board from reset through the first
+frame. The GPIO calls provide no physical readback.
 
 The backend is stable borrowed state after its transport is passed to driver
 `begin()`. Do not bind, rebind, reconfigure, or directly mutate it until every
@@ -56,6 +58,12 @@ Use MSB-first SPI mode 1 or mode 3 at no more than the data-sheet 5 MHz limit.
 Examples use mode 1 at 1 MHz. Disable hardware CS so the core controls
 each edge. CS rising triggers a requested one-shot and serves as the
 timing reference for automatic fault detection.
+
+On the pinned S2/S3 targets, [Arduino delay](https://github.com/espressif/arduino-esp32/blob/3.3.11/cores/esp32/esp32-hal-misc.c#L204-L216)
+counts 1 ms scheduler ticks. The [first tick can be partial](https://www.freertos.org/Documentation/02-Kernel/05-RTOS-implementation-tutorial/02-Building-blocks/11-Tick-Resolution).
+The adapter measures the elapsed microseconds and completes any missing
+fraction of that tick once. This preserves the requested VBIAS and manual
+fault-cycle waits. Allow for scheduling delays in the operation timeout.
 
 Do not pass a transport to driver `begin()` before control-pin configuration
 succeeds. If that precondition is violated, call `end()`, configure the backend,

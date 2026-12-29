@@ -52,8 +52,8 @@ struct BackendSnapshot
 };
 
 std::vector<Event> gEvents;
-uint32_t gTimeMs = 0U;
-uint32_t gTimeUs = 0U;
+uint64_t gTimeUs = 0U;
+uint32_t gDelayElapsedUs = 0U;
 bool gDrdyLevel = true;
 MAX31865Status gArbiterStatus = MAX31865Status::Ok();
 Max31865DeviceModel gDevice;
@@ -73,8 +73,8 @@ MAX31865Pins replacementPins()
 void resetFixture()
 {
     gEvents.clear();
-    gTimeMs = 0U;
     gTimeUs = 0U;
+    gDelayElapsedUs = 0U;
     gDrdyLevel = true;
     gArbiterStatus = MAX31865Status::Ok();
     gDevice.powerOnReset();
@@ -296,6 +296,22 @@ bool constructorAndBindingAreTransactional()
     return true;
 }
 
+bool checkCsPreload(int32_t pin)
+{
+    // Arduino-ESP32 ignores digitalWrite until pinMode registers the GPIO.
+    CHECK(gEvents.size() >= 3U);
+    CHECK_EQ(EventKind::PinMode, gEvents[0].kind);
+    CHECK_EQ(pin, gEvents[0].first);
+    CHECK_EQ(static_cast<uint32_t>(INPUT_PULLUP), gEvents[0].second);
+    CHECK_EQ(EventKind::DigitalWrite, gEvents[1].kind);
+    CHECK_EQ(pin, gEvents[1].first);
+    CHECK_EQ(static_cast<uint32_t>(HIGH), gEvents[1].second);
+    CHECK_EQ(EventKind::PinMode, gEvents[2].kind);
+    CHECK_EQ(pin, gEvents[2].first);
+    CHECK_EQ(static_cast<uint32_t>(OUTPUT), gEvents[2].second);
+    return true;
+}
+
 bool configurationIsExplicitAndGlitchSafe()
 {
     resetFixture();
@@ -332,16 +348,11 @@ bool configurationIsExplicitAndGlitchSafe()
 
     CHECK(max31865ArduinoConfigureControlPins(backend).ok());
     CHECK(backend.pinsConfigured);
-    CHECK_EQ(3U, gEvents.size());
-    CHECK_EQ(EventKind::DigitalWrite, gEvents[0].kind);
-    CHECK_EQ(validPins().chipSelect, gEvents[0].first);
-    CHECK_EQ(static_cast<uint32_t>(HIGH), gEvents[0].second);
-    CHECK_EQ(EventKind::PinMode, gEvents[1].kind);
-    CHECK_EQ(validPins().chipSelect, gEvents[1].first);
-    CHECK_EQ(static_cast<uint32_t>(OUTPUT), gEvents[1].second);
-    CHECK_EQ(EventKind::PinMode, gEvents[2].kind);
-    CHECK_EQ(validPins().dataReady, gEvents[2].first);
-    CHECK_EQ(static_cast<uint32_t>(INPUT), gEvents[2].second);
+    CHECK(checkCsPreload(validPins().chipSelect));
+    CHECK_EQ(4U, gEvents.size());
+    CHECK_EQ(EventKind::PinMode, gEvents[3].kind);
+    CHECK_EQ(validPins().dataReady, gEvents[3].first);
+    CHECK_EQ(static_cast<uint32_t>(INPUT), gEvents[3].second);
     for (const Event &event : gEvents)
     {
         CHECK(event.first != validPins().sck);
@@ -356,7 +367,8 @@ bool configurationIsExplicitAndGlitchSafe()
               noDrdy, spi, SPISettings(), 1000000U, pins)
               .ok());
     CHECK(max31865ArduinoConfigureControlPins(noDrdy).ok());
-    CHECK_EQ(2U, gEvents.size());
+    CHECK_EQ(3U, gEvents.size());
+    CHECK(checkCsPreload(pins.chipSelect));
     for (const Event &event : gEvents)
     {
         CHECK(event.first != MAX31865_PIN_UNUSED);
@@ -473,7 +485,6 @@ bool transportPublicationAndCallbacksAreExact()
     CHECK(level);
     CHECK_EQ(eventCount, gEvents.size());
 
-    gTimeMs = 17U;
     gTimeUs = 17000U;
     CHECK_EQ(17U, transport.nowMs(transport.user));
     CHECK_EQ(17000U, transport.nowUs(transport.user));
@@ -483,6 +494,36 @@ bool transportPublicationAndCallbacksAreExact()
     CHECK_EQ(20250U, transport.nowUs(transport.user));
     CHECK_EQ(EventKind::DelayMs, gEvents[gEvents.size() - 2U].kind);
     CHECK_EQ(EventKind::DelayUs, gEvents.back().kind);
+    return true;
+}
+
+bool sleepCoversTheRequestedIntervalAcrossTickBoundaries()
+{
+    resetFixture();
+    MAX31865ArduinoBackend backend;
+    const auto transport = max31865ArduinoTransport(backend);
+
+    // Waking at the next tick advances millis() by one after just 100 us.
+    gTimeUs = 900U;
+    gDelayElapsedUs = 100U;
+    transport.sleepMs(transport.user, 1U);
+    CHECK_EQ(1900U, gTimeUs);
+    CHECK_EQ(2U, gEvents.size());
+    CHECK_EQ(EventKind::DelayMs, gEvents[0].kind);
+    CHECK_EQ(EventKind::DelayUs, gEvents[1].kind);
+    CHECK_EQ(900U, gEvents[1].second);
+
+    // The microsecond counter can wrap during a longer yielding sleep.
+    gTimeUs = UINT32_MAX - 1000U;
+    gDelayElapsedUs = 2400U;
+    transport.sleepMs(transport.user, 3U);
+    CHECK_EQ(1999U, micros());
+
+    gEvents.clear();
+    gDelayElapsedUs = 1300U;
+    transport.sleepMs(transport.user, 1U);
+    CHECK_EQ(1U, gEvents.size());
+    CHECK_EQ(EventKind::DelayMs, gEvents[0].kind);
     return true;
 }
 
@@ -608,9 +649,8 @@ bool rebindReplacesOnlyAfterCompleteValidation()
         rebound.lockBus(rebound.user, 1U).code);
     CHECK(gEvents.empty());
     CHECK(max31865ArduinoConfigureControlPins(backend).ok());
-    CHECK_EQ(2U, gEvents.size());
-    CHECK_EQ(replacement.chipSelect, gEvents[0].first);
-    CHECK_EQ(replacement.chipSelect, gEvents[1].first);
+    CHECK_EQ(3U, gEvents.size());
+    CHECK(checkCsPreload(replacement.chipSelect));
 
     gEvents.clear();
     CHECK(max31865ArduinoBackendBind(
@@ -873,22 +913,23 @@ int digitalRead(int pin)
 
 uint32_t millis()
 {
-    return gTimeMs;
+    return static_cast<uint32_t>(gTimeUs / 1000U);
 }
 
 uint32_t micros()
 {
-    return gTimeUs;
+    return static_cast<uint32_t>(gTimeUs);
 }
 
 void delay(uint32_t milliseconds)
 {
     gEvents.push_back({EventKind::DelayMs, 0, milliseconds, nullptr});
-    gTimeMs += milliseconds;
-    gTimeUs += milliseconds * 1000U;
+    const uint64_t elapsedUs = gDelayElapsedUs != 0U
+        ? gDelayElapsedUs : static_cast<uint64_t>(milliseconds) * 1000U;
+    gTimeUs += elapsedUs;
     if (gUseDeviceModel)
     {
-        gDevice.advanceTimeMs(milliseconds);
+        gDevice.advanceTimeUs(elapsedUs);
     }
 }
 
@@ -896,7 +937,6 @@ void delayMicroseconds(uint32_t microseconds)
 {
     gEvents.push_back({EventKind::DelayUs, 0, microseconds, nullptr});
     gTimeUs += microseconds;
-    gTimeMs = gTimeUs / 1000U;
     if (gUseDeviceModel)
     {
         gDevice.advanceTimeUs(microseconds);
@@ -952,6 +992,8 @@ int main()
          configurationIsExplicitAndGlitchSafe},
         {"transport publication and callbacks are exact",
          transportPublicationAndCallbacksAreExact},
+        {"yielding sleep covers tick boundaries",
+         sleepCoversTheRequestedIntervalAcrossTickBoundaries},
         {"arbiter ordering and status mapping are bounded",
          arbiterOrderingAndStatusMappingAreBounded},
         {"valid rebind replaces state only after validation",

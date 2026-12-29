@@ -114,8 +114,10 @@ typedef struct MAX31865Transport
     uint32_t (*nowMs)(void *user);
     /** @return Optional modulo-2^32 sample clock in microseconds. */
     uint32_t (*nowUs)(void *user);
-    /** @brief Perform a required yielding sleep. */
+    /** @brief Yield for a sleep lasting at least the requested milliseconds.
+     * Account for scheduler tick phase so device settling is never shortened.
+     */
     void (*sleepMs)(void *user, uint32_t ms);
-    /** @brief Perform a required short protocol delay. */
+    /** @brief Delay for at least the requested microseconds. */
     void (*delayUs)(void *user, uint32_t us);
 } MAX31865Transport;

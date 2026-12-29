@@ -428,6 +428,29 @@ class SafetyPlanTest(unittest.TestCase):
             self.assertEqual(1, len(list(output.glob("*.log"))))
             self.assertEqual(1, len(list(output.glob("*.md"))))
 
+    def test_successful_serial_checks_still_require_hardware_review(self) -> None:
+        serial = mock.MagicMock()
+        port = serial.Serial.return_value.__enter__.return_value
+        port.read_until.side_effect = [
+            b"COMMAND_BEGIN id=1 command=format\n",
+            result(1, "format").encode(),
+            end(1).encode(),
+        ]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(sys.modules, {"serial": serial}),
+            mock.patch.object(hil.importlib.metadata, "version", return_value="fake"),
+            mock.patch.object(hil, "build_plan", return_value=[hil.SAFE_DEFAULT_PLAN[0]]),
+        ):
+            args = ["--port", "fake", "--startup-wait-s", "0", "--out-dir", directory]
+            self.assertEqual(0, hil.main(args))
+            summary_path = next(pathlib.Path(directory).glob("*.json"))
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertFalse(summary["dry_run"])
+            self.assertEqual("PASS", summary["results"][0]["result"])
+            self.assertEqual("SERIAL_CHECKS_PASSED_REVIEW_REQUIRED", summary["verdict"])
+            self.assertIs(False, summary["hil_accepted"])
+
     def test_unavailable_git_is_not_mislabeled_dirty(self) -> None:
         with mock.patch.object(hil.subprocess, "run", side_effect=OSError):
             provenance = hil.repository_provenance()

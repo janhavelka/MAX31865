@@ -15,8 +15,8 @@
 
 ## Audit findings
 
-**The only confirmed driver defect in these audits is fixed.**
-The 2026-12-29 review used
+The 2026-12-29 review found one driver defect, the duplicate continuous
+sample described below. That review used
 [`e6549f4`](https://github.com/janhavelka/MAX31865/tree/e6549f4ee3bc227d24c0282388aba619860da4f3)
 on main. Hardware qualification remains open.
 
@@ -45,6 +45,20 @@ on main. Hardware qualification remains open.
 All 12 native runners passed locally. The [CI run for `e6549f4`](https://github.com/janhavelka/MAX31865/actions/runs/52135214641)
 passed all 17 jobs. These checks cover host behavior and builds.
 No board measurements were made in this review.
+
+### Follow-up audit of `5753128`
+
+The follow-up reproduced two Arduino issues in host tests. The adapter now
+registers CS as a GPIO before preloading HIGH and completes a partial
+scheduler tick when a settling sleep returns early. See the [Arduino
+guide](ARDUINO.md) for the pinned framework sources. The core also checks
+the [operation deadline](ARCHITECTURE.md) after a late wake before starting
+the microsecond remainder. Verify the physical edges and waits on hardware.
+
+A separate host replay on 2026-12-29 reproduced both duplicate polls on
+`c3bb6b0`. The corrected tree passed all 624 traces and 3,120 guarded
+intervals in a fresh run of the [offset sweep](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md#results-on-e6549f4).
+Each interval checked every millisecond through the next eligible poll.
 
 ## Source references
 

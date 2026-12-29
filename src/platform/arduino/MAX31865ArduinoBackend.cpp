@@ -248,14 +248,23 @@ uint32_t nowUs(void *)
     return micros();
 }
 
-void sleepMs(void *, uint32_t milliseconds)
-{
-    delay(milliseconds);
-}
-
 void delayUs(void *, uint32_t microseconds)
 {
     delayMicroseconds(microseconds);
+}
+
+void sleepMs(void *user, uint32_t milliseconds)
+{
+    // Arduino-ESP32 delay can wake up to one 1 ms tick early. Complete
+    // that fraction once, even if the microsecond clock wrapped.
+    const uint32_t startUs = nowUs(user);
+    delay(milliseconds);
+    const uint32_t elapsedUs = nowUs(user) - startUs;
+    const uint32_t missingUs = milliseconds * 1000U - elapsedUs;
+    if (missingUs > 0U && missingUs <= 1000U)
+    {
+        delayUs(user, missingUs);
+    }
 }
 } // namespace
 
@@ -321,8 +330,9 @@ MAX31865Status max31865ArduinoConfigureControlPins(
         return invalidState("Arduino backend is not bound");
     }
 
-    // Preload the inactive level to avoid a spurious CS pulse. A rising CS
-    // edge triggers a requested one-shot conversion (Rev. 3, p. 13).
+    // Arduino-ESP32 requires a GPIO binding before digitalWrite. Keep the
+    // output disabled until the inactive level is in the latch.
+    pinMode(backend.pins.chipSelect, INPUT_PULLUP);
     digitalWrite(backend.pins.chipSelect, HIGH);
     pinMode(backend.pins.chipSelect, OUTPUT);
     if (backend.pins.dataReady != MAX31865_PIN_UNUSED)

@@ -10,37 +10,17 @@ namespace {
 
 bool faultDecoderMasksReservedBitsAndMapsEveryDocumentedBit()
 {
-    const MAX31865FaultStatus all = MAX31865::decodeFaultStatus(0xFFU);
-    CHECK_EQ(0xFCU, all.raw);
-    CHECK(all.any());
-    CHECK(all.highThreshold);
-    CHECK(all.lowThreshold);
-    CHECK(all.refinHigh);
-    CHECK(all.refinLow);
-    CHECK(all.rtdinLow);
-    CHECK(all.overUnderVoltage);
-
-    const MAX31865FaultStatus reserved = MAX31865::decodeFaultStatus(0x03U);
-    CHECK_EQ(0U, reserved.raw);
-    CHECK(!reserved.any());
-    CHECK(!reserved.highThreshold);
-    CHECK(!reserved.lowThreshold);
-    CHECK(!reserved.refinHigh);
-    CHECK(!reserved.refinLow);
-    CHECK(!reserved.rtdinLow);
-    CHECK(!reserved.overUnderVoltage);
-
-    const uint8_t bits[] = {
-        max31865_cmd::FAULT_HIGH_THRESHOLD,
-        max31865_cmd::FAULT_LOW_THRESHOLD,
-        max31865_cmd::FAULT_REFIN_HIGH,
-        max31865_cmd::FAULT_REFIN_LOW,
-        max31865_cmd::FAULT_RTDIN_LOW,
-        max31865_cmd::FAULT_OVER_UNDER_VOLTAGE};
-    for (uint8_t bit : bits) {
-        const MAX31865FaultStatus decoded = MAX31865::decodeFaultStatus(bit);
-        CHECK_EQ(bit, decoded.raw);
-        CHECK(decoded.any());
+    // Independent bit positions from Rev. 3, Table 7, including D1:D0.
+    for (unsigned raw = 0U; raw <= 0xFFU; ++raw) {
+        const auto decoded = MAX31865::decodeFaultStatus(static_cast<uint8_t>(raw));
+        CHECK_EQ(raw & 0xFCU, decoded.raw);
+        CHECK_EQ((raw & 0xFCU) != 0U, decoded.any());
+        CHECK_EQ((raw & 0x80U) != 0U, decoded.highThreshold);
+        CHECK_EQ((raw & 0x40U) != 0U, decoded.lowThreshold);
+        CHECK_EQ((raw & 0x20U) != 0U, decoded.refinHigh);
+        CHECK_EQ((raw & 0x10U) != 0U, decoded.refinLow);
+        CHECK_EQ((raw & 0x08U) != 0U, decoded.rtdinLow);
+        CHECK_EQ((raw & 0x04U) != 0U, decoded.overUnderVoltage);
     }
     return true;
 }
@@ -355,17 +335,67 @@ bool automaticCycleRejectsLongRcAndManualCycleHonorsIt()
              fixture.driver.runManualFaultDetection(observed, 100U).code);
     CHECK_EQ(max31865_cmd::FAULT_REFIN_LOW, observed.raw);
     CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
-    bool foundSettle = false;
-    const uint32_t expectedSettle =
-        150U * max31865_cmd::MANUAL_FAULT_SETTLE_MULTIPLIER;
+    // Rev. 3, Figure 4. Ignore lock and CS framing, retain the device waits.
+    const struct {
+        EventKind kind;
+        uint32_t value;
+    } sequence[] = {
+        {EventKind::Transfer, 0x8002U}, // Clear stale faults
+        {EventKind::Transfer, 0x8080U}, // Enable bias
+        {EventKind::SleepMs, 2U},
+        {EventKind::DelayUs, 575U},     // 10.5 RC + 1 ms total
+        {EventKind::Transfer, 0x8088U}, // Manual step 1
+        {EventKind::DelayUs, 200U},
+        {EventKind::DelayUs, 5U * 150U},
+        {EventKind::Transfer, 0x808CU}, // Manual step 2
+        {EventKind::DelayUs, 200U},
+        {EventKind::Transfer, 0x0000U}, // Check CONFIG D3:D2
+        {EventKind::Transfer, 0x0700U}, // Read FAULT_STATUS
+    };
+    size_t step = 0U;
     for (size_t index = 0U; index < fixture.scripted.eventCount(); ++index) {
         const TransportEvent &event = fixture.scripted.event(index);
-        if (event.kind == EventKind::DelayUs &&
-            event.argument == expectedSettle) {
-            foundSettle = true;
+        if (event.kind != EventKind::Transfer && event.kind != EventKind::SleepMs &&
+            !(event.kind == EventKind::DelayUs && event.argument > 1U)) {
+            continue;
+        }
+        CHECK_EQ(sequence[step].kind, event.kind);
+        if (event.kind == EventKind::Transfer) {
+            CHECK_EQ(2U, event.length);
+            CHECK_EQ(sequence[step].value >> 8U, event.tx[0]);
+            CHECK_EQ(sequence[step].value & 0xFFU, event.tx[1]);
+        } else {
+            CHECK_EQ(sequence[step].value, event.argument);
+        }
+        if (++step == sizeof(sequence) / sizeof(sequence[0])) {
+            return true;
         }
     }
-    CHECK(foundSettle);
+    return false;
+}
+
+bool lateBiasSleepSkipsTheRemainingSettlingDelay()
+{
+    DriverFixture fixture;
+    fixture.config.rtd.inputFilterTimeConstantUs = 150U;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.resetLog();
+    // The first 2 ms of a 2575 us bias wait exhaust the 5 ms operation
+    // budget when the scheduler wakes the application 3 ms late.
+    CHECK(fixture.scripted.addFailure(makeTimedSuccess(
+        EventKind::SleepMs, 1U, 3000U)));
+    MAX31865FaultStatus observed{};
+    observed.raw = 0xA5U;
+    CHECK_EQ(MAX31865Error::OperationTimeout,
+             fixture.driver.runManualFaultDetection(observed, 5U).code);
+    CHECK_EQ(0xA5U, observed.raw);
+    CHECK_EQ(1U, fixture.scripted.matchingEventCount(EventKind::SleepMs));
+    for (size_t i = 0U; i < fixture.scripted.eventCount(); ++i) {
+        const auto &event = fixture.scripted.event(i);
+        CHECK(event.kind != EventKind::DelayUs || event.argument != 575U);
+    }
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK_EQ(1U, fixture.driver.health().operationTimeoutCount);
     return true;
 }
 
@@ -898,6 +928,30 @@ bool maximumCodeRoundTripsAcrossNonBinaryReferenceValues()
     return true;
 }
 
+bool customCurveMayReachTheLastRepresentableCode()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    auto config = fixture.driver.rtdConfig();
+    config.referenceResistorOhms = 512.0F;
+    config.nominalResistanceOhms = 256.0F;
+    config.minimumTemperatureC = 0.0F;
+    config.maximumTemperatureC = 1.0F;
+    // R(1) = 256 * (1 + 16383/16384) = 512 * 32767/32768 exactly.
+    config.coefficients = {16383.0F / 16384.0F, 0.0F, 0.0F};
+    CHECK(fixture.driver.setRtdConfig(config).ok());
+    float resistance = 0.0F;
+    CHECK(fixture.driver.temperatureToResistance(1.0F, resistance).ok());
+    uint16_t code = 0U;
+    CHECK(fixture.driver.resistanceToCode(resistance, code).ok());
+    CHECK_EQ(32767U, code);
+
+    config.coefficients.a = 1.0F; // One code beyond full scale.
+    CHECK_EQ(MAX31865Error::InvalidArgument,
+             fixture.driver.setRtdConfig(config).code);
+    return true;
+}
+
 bool customPt1000ScalingAndTimingHelpersFollowConfiguration()
 {
     DriverFixture fixture;
@@ -1018,6 +1072,7 @@ int main()
          persistentVoltageFaultCanReassertAfterRestore},
         {"automatic fault cycle", automaticFaultCycleUsesFreshLatchAndRestoresDesiredImage},
         {"manual long-RC fault cycle", automaticCycleRejectsLongRcAndManualCycleHonorsIt},
+        {"late bias sleep skips remainder", lateBiasSleepSkipsTheRemainingSettlingDelay},
         {"manual fault cleanup", interruptedManualStepOneIsExplicitlyCompletedDuringCleanup},
         {"expired automatic fault cleanup",
          expiredAutomaticCycleMakesImmediateIdleRestoreAttempt},
@@ -1039,6 +1094,7 @@ int main()
         {"IEC 60751 round trips", iec60751ForwardValuesAndInverseRoundTripsAgree},
         {"local conversion bounds", localConversionsRejectNonFiniteAndOutOfDomainTransactionally},
         {"maximum-code round trips", maximumCodeRoundTripsAcrossNonBinaryReferenceValues},
+        {"exact full-scale custom curve", customCurveMayReachTheLastRepresentableCode},
         {"PT1000 and timing", customPt1000ScalingAndTimingHelpersFollowConfiguration},
         {"custom coefficient zero terms",
          customMonotonicCoefficientsMayContainZeroTerms}};

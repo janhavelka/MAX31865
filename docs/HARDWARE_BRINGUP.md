@@ -31,14 +31,16 @@ When reliable full-scale indication is required, the data sheet recommends a
 Build `ex_bringup_s2` or `ex_bringup_s3`. Start at the example's 1 MHz,
 MSB-first SPI mode 1. Check the following on a logic analyzer.
 
-- CS is high while idle and has no setup glitch.
+- Trace CS from reset through GPIO setup and the first frame. Check for
+  unintended low pulses and confirm that CS stays high while idle.
 - SCLK idles low and data changes and sampling follow mode 1.
 - Address bit A7 is clear for reads and set for writes.
 - Each frame is contiguous under one CS-low interval.
 - SCLK is at or below 5 MHz and setup, hold and inactive minima are met.
 
-Use the rising CS edge of each CONFIG write as the timing reference for
-one-shot conversion and automatic fault detection. A CONFIG read showing
+Time a one-shot from the rising CS edge of the CONFIG write requesting it
+(D5). Time automatic fault detection from the rising CS edge of its own
+command (D3:D2 = 01). A CONFIG read showing
 D3:D2 clear only establishes that the cycle finished by that read. See
 the [data-sheet audit](DATASHEET_AUDIT.md).
 

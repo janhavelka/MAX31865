@@ -39,6 +39,11 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- On ESP32-S2/S3 the Arduino adapter now registers CS as a GPIO before
+  preloading it high. It also completes the missing fraction of a scheduler
+  tick when an early wake would shorten a settling delay.
+- Split settling waits now recheck the operation deadline after sleep
+  before starting the remaining microsecond delay.
 - A late continuous read without DRDY could publish one conversion twice.
   At 60/50 Hz the first wait is 56/67 ms. Each consumed RTD frame starts
   a 19/22 ms guard, even after an immediate read or a committed timeout.

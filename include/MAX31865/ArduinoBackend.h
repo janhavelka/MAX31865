@@ -118,10 +118,10 @@ MAX31865Status max31865ArduinoBackendBind(
     const MAX31865ArduinoBusArbiter *arbiter = nullptr);
 
 /**
- * @brief Configure the MAX31865 control pins in a glitch-safe order.
+ * @brief Configure the control pins with CS initially inactive.
  *
- * The required CS output latch is preloaded high before its output driver is
- * enabled. Optional DRDY is configured as an input without selecting a pull.
+ * Claim CS as a pulled-up GPIO input, preload its latch high, then enable
+ * the output. Optional DRDY is configured as an input without selecting a pull.
  * SCK, MISO, and MOSI remain application-owned and untouched. Arduino GPIO
  * calls do not report errors, so `Ok` proves that the ordered calls were issued,
  * not that a physical pin-state readback succeeded.
@@ -144,6 +144,9 @@ MAX31865Status max31865ArduinoConfigureControlPins(
  * not outlive that call. If an unconfigured transport is passed to driver
  * begin(), recover by ending the driver, configuring the pins, constructing a
  * fresh transport table, and beginning again.
+ *
+ * On the pinned ESP32-S2/S3 targets, sleepMs yields once and uses a short
+ * microsecond delay if the 1 ms scheduler tick caused an early wake.
  *
  * @param backend Borrowed backend state that outlives the transport binding.
  * @return Framework-neutral callback table copied by driver begin().

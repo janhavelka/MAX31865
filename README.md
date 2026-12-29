@@ -20,6 +20,10 @@ The standalone CLI uses `examples/06_diagnostic_cli/DiagnosticConfig.h`.
 Check the pins, physical wire mode, notch frequency, measured reference
 resistor, RTD nominal resistance and external filter RC against your board.
 The examples use SPI mode 1 at 1 MHz and 115200 baud serial output.
+The adapter registers CS as a pulled-up input before preloading it high
+and enabling output. It compensates for early scheduler wakeups during
+settling. The driver checks the remaining budget after a sleep before
+starting any fractional delay. Verify CS startup and timing on the board.
 
 Build the bring-up example on Windows with `.\scripts\pio.cmd run -e ex_bringup_s3`
 or select `ex_bringup_s2`. The [Arduino guide](https://github.com/janhavelka/MAX31865/blob/main/docs/ARDUINO.md)

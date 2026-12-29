@@ -163,10 +163,14 @@ def main() -> int:
             and "backend.spiClockHz = spiClockHz" in bind,
             "Arduino bind does not validate/store explicit SPI clock metadata",
         )
+        cs_input = "pinMode(backend.pins.chipSelect, INPUT_PULLUP)"
+        cs_high = "digitalWrite(backend.pins.chipSelect, HIGH)"
+        cs_output = "pinMode(backend.pins.chipSelect, OUTPUT)"
         require(
             failures,
-            ordered(configure, "digitalWrite(", "pinMode("),
-            "Arduino control setup preloads CS before enabling the output",
+            ordered(configure, cs_input, cs_high)
+            and ordered(configure, cs_high, cs_output),
+            "Arduino setup must claim CS as an input and preload HIGH before OUTPUT",
         )
         for callback in (
             "lockBus",

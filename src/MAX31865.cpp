@@ -816,13 +816,8 @@ MAX31865Status MAX31865::sleepWithinDeadline(
     const uint32_t wholeMs = delayUs / 1000U;
     const uint32_t remainderUs = delayUs % 1000U;
     const uint32_t beforeSleep = _transport.nowMs(_transport.user);
-    const uint32_t elapsedBeforeSleep = elapsedMs(
-        beforeSleep, operation.startMs);
-    const uint32_t remainingBeforeSleep =
-        elapsedBeforeSleep >= operation.timeoutMs
-            ? 0U
-            : operation.timeoutMs - elapsedBeforeSleep;
-    if (requiredMs >= remainingBeforeSleep)
+    // The first check established that requiredMs < operation.timeoutMs.
+    if (elapsedMs(beforeSleep, operation.startMs) >= operation.timeoutMs - requiredMs)
     {
         // deadlineRemainingMs() and this final callback-boundary observation
         // are distinct clock reads. Do not start callback-owned waiting when
@@ -833,17 +828,24 @@ MAX31865Status MAX31865::sleepWithinDeadline(
     if (wholeMs > 0U)
     {
         _transport.sleepMs(_transport.user, wholeMs);
+        const uint32_t afterSleep = _transport.nowMs(_transport.user);
+        if (elapsedMs(afterSleep, beforeSleep) < wholeMs)
+        {
+            return MAX31865Status::Error(
+                MAX31865Error::TimingUnavailable,
+                "sleep callback did not advance the deadline clock");
+        }
+        // A late wake can consume the last rounded millisecond needed
+        // for the remaining delay. Check before starting that callback.
+        if (remainderUs > 0U &&
+            elapsedMs(afterSleep, operation.startMs) >= operation.timeoutMs - 1U)
+        {
+            return timeoutStatus(timeoutCode, operation);
+        }
     }
     if (remainderUs > 0U)
     {
         _transport.delayUs(_transport.user, remainderUs);
-    }
-    const uint32_t afterSleep = _transport.nowMs(_transport.user);
-    if (wholeMs > 0U && elapsedMs(afterSleep, beforeSleep) < wholeMs)
-    {
-        return MAX31865Status::Error(
-            MAX31865Error::TimingUnavailable,
-            "sleep callback did not advance the deadline clock");
     }
     return deadlineExpired(operation)
         ? timeoutStatus(timeoutCode, operation)

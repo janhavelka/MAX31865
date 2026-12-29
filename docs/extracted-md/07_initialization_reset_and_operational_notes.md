@@ -37,7 +37,9 @@ The TQFN exposed pad should connect to GND1. [Source: MAX31865 RTD-to-Digital Co
 
 ## VBIAS, Input Filter, and Settling Delays
 
-If VBIAS is on as selected by the Configuration register, the RTD voltage is sampled when CS goes high and conversion begins. [Source: MAX31865 RTD-to-Digital Converter, p. 13]
+In Normally Off mode with VBIAS enabled, the rising CS edge after writing
+CONFIG D5 = 1 samples the RTD voltage and starts the one-shot conversion.
+[MAX31865 Rev. 3, p. 13, 1-Shot (D5)]
 
 If VBIAS is off to reduce supply current between conversions, filter capacitors at the RTDIN inputs need to charge before an accurate conversion can be performed. [Source: MAX31865 RTD-to-Digital Converter, p. 13]
 

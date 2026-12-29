@@ -34,7 +34,8 @@ Map a terminal SPI failure to `SpiTransferFailed`, a CS failure to
 error handling in the adapter. A shared-bus arbiter can report `BusLockTimeout` when its
 finite acquisition attempt expires. Each callback makes one attempt. The
 application owns retry and recovery. Use a yielding delay for `sleepMs` and
-a bounded microsecond delay for `delayUs`.
+a bounded microsecond delay for `delayUs`. Both must cover the requested
+duration. Account for a partial first scheduler tick when timing settling.
 
 For a shared SPI host, all device clients must use the same application arbiter.
 The core passes the remaining operation budget to `lockBus` and holds a

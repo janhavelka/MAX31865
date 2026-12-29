@@ -263,7 +263,8 @@ public:
     /**
      * @brief Clear stale faults and run both manual fault-detection phases.
      * @note Waits for both internal step-1 phases and then at least five complete
-     * configured external RC time constants before issuing manual step 2.
+     * configured external RC time constants before issuing manual step 2. A
+     * split settling wait rechecks the deadline after the yielding sleep.
      * @note An expired no-wait cleanup never advances FORCE- before that timing;
      * unresolved step 1 remains Fault until recover(timeout) completes it.
      */

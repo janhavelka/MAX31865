@@ -103,10 +103,10 @@ static constexpr CommandSpec COMMANDS[] = {
     {"job", "", "Show cooperative job progress", HelpSection::Acquisition, CommandSafety::Safe, ExecutionKind::CacheOnly, true},
     {"cancel", "confirm", "Cancel the active job and run bounded cleanup", HelpSection::Acquisition, CommandSafety::ConfirmMutation, ExecutionKind::CliJob, true},
     {"faults", "", "Read and decode latched fault status", HelpSection::Faults, CommandSafety::Safe, ExecutionKind::DeviceIo, false},
-    {"fault-clear", "confirm", "Clear latched faults", HelpSection::Faults, CommandSafety::ConfirmMutation, ExecutionKind::DeviceIo, false},
+    {"fault-clear", "confirm", "Request a latch clear in Ready", HelpSection::Faults, CommandSafety::ConfirmMutation, ExecutionKind::DeviceIo, false},
     {"fault-auto", "confirm", "Run a fresh automatic fault cycle (RC <= 100 us)", HelpSection::Faults, CommandSafety::ConfirmMutation, ExecutionKind::DeviceIo, false},
     {"fault-manual", "confirm", "Run a fresh correctly timed manual fault cycle", HelpSection::Faults, CommandSafety::ConfirmMutation, ExecutionKind::DeviceIo, false},
-    {"thresholds", "get raw|ohms|c | set raw|ohms|c low high confirm", "Read/set typed inclusive thresholds", HelpSection::Faults, CommandSafety::Mixed, ExecutionKind::DeviceIo, false},
+    {"thresholds", "get raw|ohms|c | set raw|ohms|c low high confirm", "Read/set thresholds. Verify equality on hardware.", HelpSection::Faults, CommandSafety::Mixed, ExecutionKind::DeviceIo, false},
     {"reg", "read addr [length] | dump | write addr value confirm | verify addr value confirm | test confirm | defaults confirm", "Validated diagnostics; RTD reads acknowledge DRDY", HelpSection::Diagnostics, CommandSafety::Mixed, ExecutionKind::DeviceIo, false},
     {"convert", "code n | resistance ohms | temperature c", "Run local status-returning conversion helpers", HelpSection::Diagnostics, CommandSafety::Safe, ExecutionKind::LocalMath, true}};
 
