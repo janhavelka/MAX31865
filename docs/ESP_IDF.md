@@ -61,8 +61,11 @@ must finish within its remaining budget and release the caller's buffers
 before returning, including on failure. A zero budget permits one immediate
 attempt with no callback-owned waiting.
 
-**The ESP32-S3 polling path can block before the first SPI clock.** In ESP-IDF
-`v6.0.1` (`8c19b156084a0753687347cca1f5355782893533`), the terminal
+**The ESP32-S3 polling path has no software deadline for configuration
+acknowledgement.** This prevents the proposed example from proving its
+callback budget. The shipped component leaves SPI to the application.
+
+In ESP-IDF `v6.0.1` (`8c19b156084a0753687347cca1f5355782893533`), the
 polling wrapper calls start and end with `portMAX_DELAY`. Polling start
 calls `spi_new_trans`, which calls `spi_hal_user_start` even with DMA
 disabled. [Polling wrapper](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1462-L1471) · [Start](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1415-L1422) · [DMA branch and HAL call](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L830-L853)
@@ -70,22 +73,23 @@ disabled. [Polling wrapper](https://github.com/espressif/esp-idf/blob/8c19b15608
 The HAL applies the configuration before issuing the transfer command. On
 S3, `spi_ll_apply_config` sets `cmd.update` and spins at line 286 until
 hardware clears it. Only then can the driver set `cmd.usr` to start
-clocking. The loop has no deadline. Even a single byte on an idle dedicated
-host can block the owner before its first clock edge. Neither this loop nor
-the subsequent completion loop yields, so a stuck peripheral can starve
-lower-priority tasks, including IDLE on the same core. The core can check
-elapsed time only after the callback returns. S2 has an empty configuration
-helper. The S3 wait alone triggers the stop condition for the two-target
-example. [HAL call order](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_hal_gpspi/spi_hal_iram.c#L226-L230) · [S3 wait and start](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_hal_gpspi/esp32s3/include/hal/spi_ll.h#L283-L308) · [S2 helper](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_hal_gpspi/esp32s2/include/hal/spi_ll.h#L288-L291)
+clocking. The loop runs even for one byte on a dedicated host. If the
+peripheral stops responding, the loop has no explicit yield and could
+starve lower-priority tasks on that core. The host probe exercises
+neither the scheduler nor a physical peripheral. S2 skips this particular
+wait. Its end-to-end transfer time remains unproven.
+[HAL call order](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_hal_gpspi/spi_hal_iram.c#L226-L230) · [S3 wait and start](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_hal_gpspi/esp32s3/include/hal/spi_ll.h#L283-L308) · [S2 helper](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_hal_gpspi/esp32s2/include/hal/spi_ll.h#L288-L291)
 
-Finite acquisition and polling-start waits are rejected in 6.0.1 and 6.1.
-A finite polling-end wait starts too late to cover the S3 configuration
-loop. On expiry it also returns before transaction cleanup and bus release.
-A finite queued-result wait can expire while the driver still references
-the transaction and its buffers. Returning to the core then would allow CS
-deassertion and caller-buffer reuse before completion. The reviewed public
-SPI master APIs provide no finite cancel-and-complete operation for this
-case. [6.0.1 acquisition and start](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1317-L1381) · [Polling end and cleanup](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1433-L1456) · [Queue result and blocking transmit](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1279-L1306) · [6.1 source comparison](https://github.com/espressif/esp-idf/blob/fff9895c82d744c7237be8847347bdd1b07c6643/components/esp_driver_spi/src/gpspi/spi_master.c#L1304-L1368)
+| Proposed timeout | Source finding | Consequence for the callback |
+| --- | --- | --- |
+| Bus acquisition | `spi_device_acquire_bus` accepts only `portMAX_DELAY` in [6.0.1](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1314-L1318) and [6.1](https://github.com/espressif/esp-idf/blob/fff9895c82d744c7237be8847347bdd1b07c6643/components/esp_driver_spi/src/gpspi/spi_master.c#L1301-L1305). | The SDK call cannot enforce a finite acquisition budget. |
+| Polling start | `spi_device_polling_start` also requires `portMAX_DELAY` in [6.0.1](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1377-L1382) and [6.1](https://github.com/espressif/esp-idf/blob/fff9895c82d744c7237be8847347bdd1b07c6643/components/esp_driver_spi/src/gpspi/spi_master.c#L1364-L1369). | A caller cannot set a finite start timeout. |
+| Polling end | The [6.0.1 timeout path](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1433-L1456) returns before cleanup. | The wait starts after configuration. Expiry proves neither completion nor bus release. |
+| Queued result | The [6.0.1 result wait](https://github.com/espressif/esp-idf/blob/8c19b156084a0753687347cca1f5355782893533/components/esp_driver_spi/src/gpspi/spi_master.c#L1279-L1306) can expire with a transaction outstanding. | The caller cannot safely assume it may release CS or reuse the buffers. |
+
+The reviewed SPI master APIs provide no finite cancel-and-complete
+operation for this case. This conclusion applies to the paths and
+versions above. The HAL probe below covers only 6.0.1 startup.
 
 ### Reproduce the register observation
 

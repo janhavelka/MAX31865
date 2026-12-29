@@ -6,9 +6,14 @@ The driver and test model are identical at both revisions.
 
 ## 1. Duplicate continuous samples without DRDY
 
-**Fixed · Medium severity · Unreleased.** The 2026-12-27 implementation
-separates the nominal schedule from the post-read guard. The original
-behavior was reproduced on `3086662` before changing the driver.
+**Confirmed on the baseline, fixed in `355ef50`, unreleased.** The
+2026-12-29 review replayed the traces on `c3bb6b0` and `e6549f4`. The
+driver and model at `3086662`, the last revision before the fix, also
+match the baseline. Medium severity applies to the old elapsed-time
+path. It could bias a running average or complete a sample count early.
+The host results do not establish how often this would occur on a board.
+
+### Results on `e6549f4`
 
 | Filter without DRDY | Elapsed ms | Corrected result | Model conversions |
 | --- | --- | --- | --- |
@@ -17,33 +22,25 @@ behavior was reproduced on `3086662` before changing the driver.
 
 Both traces publish counters 1 and 2. At 91/108 ms the model already has
 conversion 3, but the guarded interval has one millisecond left. The
-[registered tests](../test/conversion_readiness_tests.cpp) cover this
-trade-off, wired DRDY, equal codes and a late committed transfer. A
-separate native sweep exercised all integer offsets in both nominal
-periods, including wraparound, immediate reads and repeated codes.
-All 624 traces passed across 3,120 guarded intervals.
+[registered tests](../test/conversion_readiness_tests.cpp) passed all
+40 cases. The fix separates the nominal schedule in `updateTimedReadiness()`
+from the guard set by `readSampleInternal()`. The guard can skip early
+conversions. With wired DRDY the same model can deliver conversion 3
+at 91/108 ms.
 
-The initial fix was `355ef50`. The follow-up in `ba90938` preserved missed
-periods through the first observed voltage halt, including time spent
-waiting for the bus. The first observed D2 clear now starts the full
-conversion wait even when a diagnostic read sees it before a readiness
-check. The [verification run](https://github.com/janhavelka/MAX31865/actions/runs/52132714301)
-covered host tests, sanitizers, installed consumers, documentation and
-Arduino builds. No board measurements were made.
-
-### Original finding
-
-A successful `poll()` promises a fresh conversion. On the baseline a late
-read followed closely by another poll could count one conversion as two
-valid samples, biasing an average or advancing a sample-count decision
-early. The host reproduction used continuous acquisition with elapsed
-readiness. It did not establish how often this would occur on a board.
+A separate host sweep at `e6549f4` passed 624 traces and 3,120 guarded
+intervals. It covered each integer offset from the first deadline
+(0–17 ms at 60 Hz and 0–20 ms at 50 Hz), with and without clock wrap,
+an immediate first read, equal codes and `tick()`. Each of the 39 offsets
+had 16 combinations and five intervals per combination. This was a
+one-off probe outside the registered suite.
 
 ### Baseline reproduction and controls
 
-Use a fresh `DriverFixture(hasDrdy)` for each row. Set
-`config.initialDeviceConfig.filter` before `begin()`. Queue codes 8000, 8100
-and 8200 with `scripted.device().enqueueSample()`, then call
+Use the unmodified `c3bb6b0` driver and a fresh `DriverFixture(hasDrdy)`
+for each row. Set `config.initialDeviceConfig.filter` before `begin()`.
+Queue codes 8000, 8100 and 8200 with `scripted.device().enqueueSample()`,
+then call
 `driver.startContinuous(100U)`. Advance the scripted clock to each elapsed
 time relative to the return from start and call `driver.poll(sample)` once.
 Record `sample.rawCode` and `sample.sampleCounter` on success and the model's
@@ -67,6 +64,10 @@ at 60 Hz. The second interval rounds up the 17.6 ms maximum in
 [Rev. 3, pp. 3–4, Note 5](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX31865.pdf).
 The 50 Hz case uses the specified 66 ms and 21 ms maxima directly. Both
 cases are host reproductions. The exact poll times are test inputs.
+The same window exists at the typical 60 Hz times in Rev. 3. Starting
+at time zero gives completions at 52, 68.7 and 85.4 ms. Both 73 and
+74 ms fall between the same two completions.
+This calculation illustrates the timing window without measuring a board.
 
 ### Why the second poll succeeded on the baseline
 
@@ -80,29 +81,47 @@ cases are host reproductions. The exact poll times are test inputs.
    74 ms the latch sets again. A clear voltage-fault bit cannot establish
    that conversion 3 has completed.
 
-The [public contract](../include/MAX31865/MAX31865.h) distinguishes fresh
-acquisition from immediate `readSample()`. Two variants reproduce the same
-defect.
+### Which observations count as duplicates?
 
-- Calling `tick()` before the polls still lets `dataReady()` report true
-  at the second time. Replacing the second poll with `readSingle(out, 0U)`
-  also publishes the duplicate in continuous mode.
-- Replacing the first poll with `readSample()` reproduces the duplicate.
-  The incorrect result is the **subsequent fresh poll**. The immediate
-  read itself makes no freshness promise.
+The [public contract](../include/MAX31865/MAX31865.h) promises freshness
+for successful `poll()` and `readSingle()` calls. Count a duplicate when
+a fresh call republishes a previously delivered device conversion.
 
-**Exclude the timeout case from the duplicate count.** A completed RTD
-transfer that crosses its deadline can acknowledge a result without
-publishing it. A later successful read of that result alone does not
-demonstrate two publications.
+| Observation | Disposition | Reason |
+| --- | --- | --- |
+| Two late polls without DRDY | Confirmed, fixed | The baseline sample counter advanced twice while the model conversion count stayed at 2. |
+| `tick()` then `dataReady()` | Same cause | The old latch could report true too early. Checking readiness alone publishes nothing. |
+| `readSingle(out, 0U)` as the second call | Same defect | The baseline could publish the duplicate through either fresh-read API. |
+| `readSample()` then `poll()` | Same defect | Only the subsequent fresh poll violated its contract. Repeated immediate reads are allowed. |
+| Wired DRDY | Excluded | The second poll returned `NoData` on both revisions in these traces. |
+| Equal raw codes | Insufficient evidence | Separate conversions can measure the same resistance. Use the model conversion count. |
+| A committed timeout then one successful read | Excluded | The timeout can acknowledge a frame but publishes no sample. The current driver still starts the guard. |
+
+### Voltage-fault accounting
+
+The [follow-up in `ba90938`](https://github.com/janhavelka/MAX31865/commit/ba909389e03244c4e26a3d3550b6f91b9e65c031)
+counts nominal periods through the first **observation** of D2, including
+time waiting for the bus. It cannot locate the physical start of a halt.
+For example, in the `e6549f4` model, asserting the voltage fault at 10 ms
+and first calling `readFaultStatus()` at 100 ms yielded zero conversions
+and an `overrunCount` of 2 at 60 Hz or 1 at 50 Hz. These are estimates.
+
+Removing the fault lets the ADC resume while D2 stays latched. In the
+continuous no-DRDY tests, a register override simulates observing D2
+clear. That first clear starts the full 56/67 ms wait, even when
+`readFaultStatus()` sees it before a poll. Calling `clearFaults()` while
+converting returns `Busy`. A successful `stop()` allows an explicit
+clear in `Ready`. Starting continuous acquisition also requests a latch clear.
+The [CI run for `ba90938`](https://github.com/janhavelka/MAX31865/actions/runs/52132714301)
+passed all 17 jobs.
 
 ### Regression coverage
 
-The original
+The [baseline tests](https://github.com/janhavelka/MAX31865/blob/308666279582d86a6a881050b0dca04d074ee88c/test/conversion_readiness_tests.cpp)
 `lateElapsedReadPreservesContinuousCadence` and
-`immediateContinuousReadDoesNotRelatchConsumedElapsedSample` in the
-[readiness tests](../test/conversion_readiness_tests.cpp) expected
-readiness at 110 ms after a 100 ms read. The revised tests preserve the
+`immediateContinuousReadDoesNotRelatchConsumedElapsedSample` expected
+readiness at 110 ms after a 100 ms read. The
+[revised tests](../test/conversion_readiness_tests.cpp) preserve the
 overrun estimate, reject fresh reads through 118 ms and accept the pending
 result at 119 ms. An immediate read or a committed transfer that times out
 also starts the guard.
@@ -110,5 +129,6 @@ also starts the guard.
 The original audit also inspected stop, fault clearing and detection,
 register access and RTD math statically. It reported no further findings
 in those paths. Before the fix, all 12 runners in
-`python tools/run_native_suite.py` passed. A separate C++17 probe exposed
+`python tools/run_native_suite.py` [passed](https://github.com/janhavelka/MAX31865/actions/runs/52125703124).
+A separate C++17 probe exposed
 the baseline failure using the original driver and device model.

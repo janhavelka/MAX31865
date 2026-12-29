@@ -15,18 +15,36 @@
 
 ## Audit findings
 
-The continuous sampling defect found at `153c3d7` was fixed in `355ef50`.
-The follow-up in `ba90938` aligned voltage-fault timing across read paths.
-[CI for that revision](https://github.com/janhavelka/MAX31865/actions/runs/52132714301)
-passed all 17 jobs. Hardware qualification remains open.
+**The only confirmed driver defect in these audits is fixed.**
+The 2026-12-29 review used
+[`e6549f4`](https://github.com/janhavelka/MAX31865/tree/e6549f4ee3bc227d24c0282388aba619860da4f3)
+on main. Hardware qualification remains open.
 
 | Finding | Disposition | Evidence |
 | --- | --- | --- |
-| [Continuous sampling without DRDY](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md) | Fixed, unreleased | Both filter settings return `NoData` on the duplicate poll and deliver the next conversion once. |
-| [Retained port](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) | No cherry-pick | The four unique commits cover superseded interfaces, an archived example and an identical wrapper. |
-| [R1 and the ESP-IDF polling audit](ESP_IDF.md#esp-idf-601-polling-audit) | Integration constraint | ESP-IDF 6.0.1 on S3 can wait before clocking. The [proposed example](https://github.com/janhavelka/MAX31865/blob/main/docs/archive/native-esp-idf/README.md) is outside the shipped core. |
-| [R2 and hardware acceptance](TESTING.md) | Evidence pending | The required board matrix has no committed acceptance evidence. |
-| [Data-sheet audit](DATASHEET_AUDIT.md) | Documentation corrections | Register mappings and conversion maxima stand. The review distinguishes driver timing choices from specified limits and identifies the source of the default coefficients. |
+| [Continuous sampling without DRDY](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md) | Confirmed on `c3bb6b0`, fixed in `355ef50`, unreleased | The model reproduced the duplicate at both notch settings. On `e6549f4` the second poll returned `NoData`. The wired controls passed on both revisions. |
+| [Retained port](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) | No cherry-pick | The four commits contain a historical adapter that violates today's callback contract, checks for that example, superseded interfaces and an identical wrapper. |
+| [R1 and the ESP-IDF polling audit](ESP_IDF.md#esp-idf-601-polling-audit) | Keep the proposed adapter archived | The 6.0.1 S3 configuration loop has no software deadline. Four simulated register tests verified call order only. The shipped core uses application callbacks. |
+| [R2 and hardware acceptance](TESTING.md#required-hil-matrix) | Open evidence gap | Neither branch supplies reviewed board results. A successful serial parse alone leaves `hil_accepted` false. There is no reported board failure. |
+| [Data-sheet audit](DATASHEET_AUDIT.md) | Corrected documentation | Register mappings and conversion maxima stand. The source notes overstated several typical values as limits. Threshold equality remains a hardware question. |
+
+### Findings that needed qualification
+
+| Claim | Review decision |
+| --- | --- |
+| [Duplicate sample controls](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md#which-observations-count-as-duplicates) | The fresh-read variants share one cause. Equal codes, repeated immediate reads and a timeout followed by a single publication do not establish duplicate fresh samples. |
+| [Missed conversions during a voltage fault](ARCHITECTURE.md#sampling-freshness) | `ba90938` accounts for nominal periods until software observes D2. The count cannot measure the onset or duration of the physical fault. |
+| [SPI timing](DATASHEET_AUDIT.md#spi-audit) | CS rising triggers a one-shot and supplies the automatic fault-cycle timing reference. Rev. 3 gives no general rule that every command commits on that edge. |
+| [Fault-cycle timing](DATASHEET_AUDIT.md#conversion-and-settling-audit) | The two 200 us manual waits follow Figure 4. Only the automatic fault cycle has a specified 600 us maximum. |
+| [Scaling and coefficients](DATASHEET_AUDIT.md#scaling-and-cvd-audit) | The default matches Rev. 3. The difference from IEC 60751:2022 clause 4.2 is below 0.0002 code in the cited PT100 example. |
+| [Diagnostic side effects](DATASHEET_AUDIT.md#fault-and-diagnostic-audit) | A read-only probe can still change lifecycle state. A register dump can acknowledge DRDY but returns `Busy` during managed acquisition. |
+| [Threshold equality](DATASHEET_AUDIT.md#fault-and-diagnostic-audit) | The model follows the inclusive prose. The flowchart uses strict comparisons. Verify both boundaries on hardware. |
+| [Open RTDIN+ lead](HARDWARE_BRINGUP.md#before-power) | A floating input can evade a threshold in three- or four-wire circuits. The suggested pull-up needs validation on the actual board. |
+| [Source discrepancies](https://github.com/janhavelka/MAX31865/blob/main/docs/extracted-md/08_variant_differences_and_open_questions.md#cross-document-conflicts-and-ambiguities) | The source notes give an individual decision for each of eight discrepancies and distinguish them from 22 limits on what the references establish. |
+
+All 12 native runners passed locally. The [CI run for `e6549f4`](https://github.com/janhavelka/MAX31865/actions/runs/52135214641)
+passed all 17 jobs. These checks cover host behavior and builds.
+No board measurements were made in this review.
 
 ## Source references
 
