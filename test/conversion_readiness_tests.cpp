@@ -962,11 +962,56 @@ bool recoveryRollbackPreservesGuardAndRestartResetsTiming()
     return true;
 }
 
+template<MAX31865Filter filter>
+bool lateD2EstimatesWithoutConversions()
+{
+    ContinuousFixture fixture;
+    CHECK(fixture.start(filter));
+    auto &device = fixture.scripted.device();
+    CHECK(fixture.advanceTo(10U));
+    device.setFaultInputs(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+
+    // Software first sees D2 after the nominal 56/74/92 or 67/88 ms edges.
+    // The device halted before it could complete even the first conversion.
+    CHECK(fixture.advanceTo(100U));
+    MAX31865FaultStatus fault{};
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readFaultStatus(fault, 20U).code);
+    CHECK(fault.overUnderVoltage);
+    CHECK_EQ(0U, device.conversionCount());
+    CHECK_EQ(0U, device.overwrittenConversionCount());
+    const uint32_t estimate = filter == MAX31865Filter::Hz60 ? 2U : 1U;
+    CHECK_EQ(estimate, fixture.driver.health().overrunCount);
+    CHECK_EQ(1U, fixture.driver.health().faultObservationCount);
+
+    // ADC updates resume, but reading the same latch is another observation.
+    device.setFaultInputs(0U);
+    CHECK(fixture.advanceTo(167U, true)); // One conversion at either filter.
+    CHECK_EQ(1U, device.conversionCount());
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readFaultStatus(fault, 20U).code);
+    CHECK(fault.overUnderVoltage);
+    CHECK_EQ(estimate, fixture.driver.health().overrunCount);
+    CHECK_EQ(2U, fixture.driver.health().faultObservationCount);
+    CHECK_EQ(2U, fixture.driver.health().voltageFaultObservationCount);
+
+    CHECK_EQ(MAX31865Error::Busy, fixture.driver.clearFaults(20U).code);
+    CHECK_EQ(max31865_cmd::FAULT_OVER_UNDER_VOLTAGE, device.faultLatch());
+    CHECK(fixture.driver.stop(20U).ok());
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK(fixture.driver.clearFaults(20U).ok());
+    CHECK(!fixture.driver.health().hasLastFaultStatus);
+    CHECK(fixture.driver.readFaultStatus(fault, 20U).ok());
+    CHECK(!fault.any());
+    return true;
+}
+
+template<MAX31865Filter filter>
 bool explicitD2ObservationSuspendsElapsedAccounting()
 {
     ContinuousFixture fixture;
-    CHECK(fixture.start());
-    CHECK(fixture.advanceTo(73U));
+    CHECK(fixture.start(filter));
+    CHECK(fixture.advanceTo(filter == MAX31865Filter::Hz60 ? 73U : 87U));
     MAX31865Sample sample{};
     CHECK(fixture.driver.poll(sample).ok());
     auto &device = fixture.scripted.device();
@@ -976,22 +1021,25 @@ bool explicitD2ObservationSuspendsElapsedAccounting()
              fixture.driver.readFaultStatus(fault, 20U).code);
     CHECK(fault.overUnderVoltage);
     const uint32_t overruns = fixture.driver.health().overrunCount;
-    CHECK(fixture.advanceTo(200U, true));
+    const uint32_t clearMs = 200U;
+    const uint32_t readyMs =
+        clearMs + (filter == MAX31865Filter::Hz60 ? 56U : 67U);
+    CHECK(fixture.advanceTo(clearMs, true));
     CHECK_EQ(overruns, fixture.driver.health().overrunCount);
     CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.poll(sample).code);
 
     // Simulate an explicit status read observing D2 clear. The first
-    // readiness query must not start a second 56 ms wait.
+    // readiness query must not start a second full wait.
     device.setFaultInputs(0U);
     device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
     CHECK(fixture.driver.readFaultStatus(fault, 20U).ok());
     CHECK(!fault.overUnderVoltage);
-    CHECK(fixture.advanceTo(255U, true));
+    CHECK(fixture.advanceTo(readyMs - 1U, true));
     // Repeated clear readings must leave the original deadline intact.
     device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
     CHECK(fixture.driver.readFaultStatus(fault, 20U).ok());
     CHECK(fixture.checkGuarded());
-    CHECK(fixture.advanceTo(256U));
+    CHECK(fixture.advanceTo(readyMs));
     device.setRegisterReadOverride(max31865_cmd::REG_FAULT_STATUS, 0U);
     bool ready = false;
     CHECK(fixture.driver.dataReady(ready).ok());
@@ -1480,8 +1528,14 @@ int main()
          elapsedGuardSurvivesWrapAndRetiresWhileUnread},
         {"recovery rollback preserves guard and restart resets timing",
          recoveryRollbackPreservesGuardAndRestartResetsTiming},
-        {"explicit D2 observation freezes elapsed accounting",
-         explicitD2ObservationSuspendsElapsedAccounting},
+        {"late D2 observation without conversions 60 Hz",
+         lateD2EstimatesWithoutConversions<MAX31865Filter::Hz60>},
+        {"late D2 observation without conversions 50 Hz",
+         lateD2EstimatesWithoutConversions<MAX31865Filter::Hz50>},
+        {"explicit D2 observation freezes elapsed accounting 60 Hz",
+         explicitD2ObservationSuspendsElapsedAccounting<MAX31865Filter::Hz60>},
+        {"explicit D2 observation freezes elapsed accounting 50 Hz",
+         explicitD2ObservationSuspendsElapsedAccounting<MAX31865Filter::Hz50>},
         {"late D2 observation preserves pre-halt overruns",
          lateD2ObservationPreservesPreHaltOverruns},
         {"D2 bookkeeping honors status deadline",

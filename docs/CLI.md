@@ -75,7 +75,7 @@ do not survive `end confirm` followed by `begin confirm`.
 | `job` | | Print job kind, progress, outcomes, and elapsed time. |
 | `cancel` | `confirm` | Cancel the active job and run bounded stop cleanup. |
 | `faults` | | Read and decode latched fault status. |
-| `fault-clear` | `confirm` | Clear latched fault status. |
+| `fault-clear` | `confirm` | Request a latch clear in Ready. |
 | `fault-auto` | `confirm` | Run a fresh automatic cycle; rejected when RC > 100 us. |
 | `fault-manual` | `confirm` | Run the fully timed two-step manual fault cycle. |
 | `thresholds` | `get raw\|ohms\|c` or `set raw\|ohms\|c low high confirm` | Read or set low and high thresholds. Verify equality behavior on hardware. |
@@ -160,7 +160,7 @@ sends ordinary CLI commands directly and correlates the exact command/job IDs.
 Its default commands only observe the device after CLI startup. Conversion,
 fault-cycle, stress, stream and DRDY-acknowledging dump commands require
 explicit flags. All evidence awaits human review. See
-<a href="TESTING.md">Testing</a> for the command line and claim boundary.
+[Testing](TESTING.md) for capture commands and acceptance criteria.
 
 Human and machine output expose explicit status; neither mode converts a failed
 sample into valid temperature data. ANSI coloring is not required by the
@@ -172,13 +172,18 @@ machine contract.
 successful single or span read containing RTD register 01h or 02h emits an
 explicit warning because that read acknowledges DRDY high. `reg dump` reads the
 same RTD registers and emits its own acknowledgement warning.
-`reg test confirm` deliberately changes one threshold byte temporarily and
-restores/verifies it. `reg defaults confirm` restores writable POR values and
-clears faults; it is not a silicon reset. Raw CONFIG command bits are rejected
-by the driver in favor of typed timed commands. Threshold D0 is don't-care and
-defined-bit verification masks it.
+`reg test confirm` writes the low threshold LSB and attempts to restore and
+verify the desired image. Raw CONFIG writes reject automatic conversion (D6)
+and command bits D5 and D3:D1. Use the sampling and fault commands for these.
+
+`reg defaults confirm` restores the defined writable power-on fields and
+requests a latch clear. It does not reset the chip. The driver writes FFFEh
+for the high threshold. This matches the defined bits of the FFFFh power-on
+value because verification ignores D0 (Rev. 3, Tables 1 and 6). A persistent
+voltage fault can immediately reassert D2 (p. 14). Run `faults` after `reg defaults confirm`
+or `fault-clear confirm` to check the latch.
 
 Fault-cycle and cable-fault limitations in
-<a href="HARDWARE_BRINGUP.md">the hardware guide</a> remain applicable to CLI
+[the hardware guide](HARDWARE_BRINGUP.md) remain applicable to CLI
 results. A decoded fault is evidence from the device, not a complete system
 safety diagnosis.

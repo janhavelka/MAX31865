@@ -321,8 +321,8 @@ MAX31865Status max31865ArduinoConfigureControlPins(
         return invalidState("Arduino backend is not bound");
     }
 
-    // Preload the inactive latch before enabling the output driver. CS rising
-    // edges commit commands, so avoiding a low glitch is protocol-significant.
+    // Preload the inactive level to avoid a spurious CS pulse. A rising CS
+    // edge triggers a requested one-shot conversion (Rev. 3, p. 13).
     digitalWrite(backend.pins.chipSelect, HIGH);
     pinMode(backend.pins.chipSelect, OUTPUT);
     if (backend.pins.dataReady != MAX31865_PIN_UNUSED)

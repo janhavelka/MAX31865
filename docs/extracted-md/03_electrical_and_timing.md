@@ -123,7 +123,12 @@ Conditions for the AC SPI table are `3.0 V <= VDD <= 3.6 V`, `TA = -40degC to +1
 
 ## SPI Timing Diagrams
 
-Figure 1 is titled `Timing Diagram: SPI Read Data Transfer`. It shows CS active low, SCLK, SDI carrying a write address byte with address bits A7 through A0, and SDO carrying a read data byte D7 through D0 after the address byte. The figure labels timing parameters tCC, tCDH, tDC, tCDD, and tCDZ. The figure note states that SCLK can be either polarity and timing is shown for CPOL = 1. [Source: MAX31865 RTD-to-Digital Converter, p. 5]
+Figure 1 shows an SPI read with CS low. The controller sends A7 through A0
+on SDI, then receives D7 through D0 on SDO. The diagram labels the outgoing
+byte `WRITE ADDRESS BYTE`. For a read, A7 must be zero. The timing labels
+are tCC, tCDH, tDC, tCDD and tCDZ. Either SCLK polarity is supported and the
+diagram shows CPOL = 1. [MAX31865 Rev. 3, p. 5, Figure 1 and p. 17, Address
+and Data Bytes]
 
 Figure 2 is titled `Timing Diagram: SPI Write Data Transfer`. It shows CS active low, SCLK, and SDI carrying a write address byte followed by a write data byte D7 through D0, while SDO is not shown carrying data. The figure labels timing parameters tCC, tCL, tCH, tR, tF, tCCH, tCWH, tCDH, and tDC. The figure note states that SCLK can be either polarity and timing is shown for CPOL = 1. [Source: MAX31865 RTD-to-Digital Converter, p. 5]
 

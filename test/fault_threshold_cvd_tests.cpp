@@ -279,6 +279,30 @@ bool latchedFaultReadAndClearAreExplicit()
     return true;
 }
 
+bool persistentVoltageFaultCanReassertAfterRestore()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.device().setFaultInputs(
+        max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    MAX31865FaultStatus fault{};
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readFaultStatus(fault, 20U).code);
+
+    // Both operations request a clear. Only a later status read checks D2.
+    CHECK(fixture.driver.restoreWritableDefaults(100U).ok());
+    CHECK(!fixture.driver.health().hasLastFaultStatus);
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readFaultStatus(fault, 20U).code);
+    CHECK(fault.overUnderVoltage);
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(!fixture.driver.health().hasLastFaultStatus);
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readFaultStatus(fault, 20U).code);
+    CHECK(fault.overUnderVoltage);
+    return true;
+}
+
 bool automaticFaultCycleUsesFreshLatchAndRestoresDesiredImage()
 {
     DriverFixture fixture;
@@ -666,12 +690,23 @@ bool diagnosticRegisterHelpersRemainTypedAndTransactional()
                  0x12U,
                  20U)
                  .code);
-    CHECK_EQ(MAX31865Error::UnsupportedCommand,
-             fixture.driver.writeRegister(
-                 max31865_cmd::REG_CONFIG,
-                 max31865_cmd::CONFIG_ONE_SHOT,
-                 20U)
-                 .code);
+    const uint8_t managedBits[] = {
+        max31865_cmd::CONFIG_AUTO,
+        max31865_cmd::CONFIG_ONE_SHOT,
+        max31865_cmd::CONFIG_FAULT_CYCLE_AUTO,
+        max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_1,
+        max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_2,
+        max31865_cmd::CONFIG_FAULT_CLEAR};
+    for (const uint8_t value : managedBits) {
+        CHECK_EQ(MAX31865Error::UnsupportedCommand,
+                 fixture.driver.writeRegister(
+                     max31865_cmd::REG_CONFIG, value, 20U).code);
+        uint8_t sentinel = 0xA5U;
+        CHECK_EQ(MAX31865Error::UnsupportedCommand,
+                 fixture.driver.writeRegisterVerified(
+                     max31865_cmd::REG_CONFIG, value, sentinel, 20U).code);
+        CHECK_EQ(0xA5U, sentinel);
+    }
     CHECK_EQ(MAX31865Error::RegisterAddressInvalid,
              fixture.driver.writeRegister(8U, 0U, 20U).code);
     CHECK_EQ(0U, fixture.scripted.eventCount());
@@ -727,6 +762,26 @@ bool registerDumpIsNamedCompleteAndAcknowledgesBufferedRtd()
              fixture.driver.dumpRegisters(dump, 7U, count, 20U).code);
     CHECK_EQ(77U, count);
     CHECK_EQ(0U, fixture.scripted.eventCount());
+
+    // A dump during acquisition would acknowledge DRDY before poll can use it.
+    auto &device = fixture.scripted.device();
+    CHECK(device.enqueueSample(8100U));
+    CHECK(fixture.driver.startContinuous(100U).ok());
+    fixture.scripted.advanceTimeMs(56U);
+    CHECK(device.dataReady());
+    const auto acks = device.rtdReadAcknowledgeCount();
+    fixture.scripted.resetLog();
+    CHECK_EQ(MAX31865Error::Busy,
+             fixture.driver.dumpRegisters(
+                 dump, max31865_cmd::NUM_REGISTERS, count, 20U).code);
+    CHECK_EQ(77U, count);
+    CHECK_EQ(0U, fixture.scripted.eventCount());
+    CHECK_EQ(acks, device.rtdReadAcknowledgeCount());
+    CHECK(device.dataReady());
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(8100U, sample.rawCode);
+    CHECK(fixture.driver.stop(20U).ok());
     return true;
 }
 
@@ -959,6 +1014,8 @@ int main()
          temperatureThresholdEndpointQuantizationRemainsReadable},
         {"transactional threshold reads", thresholdReadsPreserveAllOutputsOnTransferFailure},
         {"fault read/clear", latchedFaultReadAndClearAreExplicit},
+        {"persistent D2 after defaults and recovery",
+         persistentVoltageFaultCanReassertAfterRestore},
         {"automatic fault cycle", automaticFaultCycleUsesFreshLatchAndRestoresDesiredImage},
         {"manual long-RC fault cycle", automaticCycleRejectsLongRcAndManualCycleHonorsIt},
         {"manual fault cleanup", interruptedManualStepOneIsExplicitlyCompletedDuringCleanup},

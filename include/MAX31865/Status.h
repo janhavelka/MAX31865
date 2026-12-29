@@ -163,7 +163,7 @@ struct MAX31865Health
     uint32_t sampleFrameFailureCount; ///< Saturating failed/faulted frames.
     uint32_t noDataCount; ///< Saturating nonblocking no-data observations.
     uint32_t droppedSampleCount; ///< Saturating failed sample acquisitions.
-    uint32_t overrunCount; ///< Saturating elapsed-time overwrite observations.
+    uint32_t overrunCount; ///< Saturating estimate of missed periods without DRDY.
     uint32_t busLockTimeoutCount; ///< Saturating originating lock timeouts.
     uint32_t busLockFailureCount; ///< Saturating other lock failures.
     uint32_t spiTransferFailureCount; ///< Saturating transfer callback failures.
@@ -171,7 +171,7 @@ struct MAX31865Health
     uint32_t gpioFailureCount; ///< Saturating DRDY GPIO callback failures.
     uint32_t drdyTimeoutCount; ///< Saturating conversion readiness timeouts.
     uint32_t operationTimeoutCount; ///< Saturating other deadline expirations.
-    uint32_t faultObservationCount; ///< Saturating faulted RTD frames/cycles.
+    uint32_t faultObservationCount; ///< Saturating count including repeated reads of a latched fault.
     uint32_t thresholdFaultObservationCount; ///< High/low threshold observations.
     uint32_t referenceFaultObservationCount; ///< REFIN-/RTDIN- observations.
     uint32_t voltageFaultObservationCount; ///< Over/undervoltage observations.

@@ -94,8 +94,9 @@ checks register consistency without writing and preserves counters and
 `lastOperationStatus()`. A mismatch or loss of CS control can still put the
 driver in `Fault`, making passive health `OFFLINE`. A successful probe alone
 cannot exit `Fault`. Explicit `recover()` resolves pending commands, reapplies
-and verifies the desired settings and clears latched faults. It leaves
-acquisition stopped.
+and verifies the desired settings, requests a latch clear and leaves
+acquisition stopped. A persistent voltage fault can immediately reassert
+D2 (Rev. 3, p. 14). Use `readFaultStatus()` to check the latch afterward.
 
 ## Sampling freshness
 

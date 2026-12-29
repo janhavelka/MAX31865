@@ -337,7 +337,8 @@ public:
         uint32_t timeoutMs);
     /**
      * @brief Apply one persistent writable byte through the typed image engine.
-     * @note CONFIG command bits D5/D3:D1 are rejected; use typed operations.
+     * @note CONFIG writes reject automatic conversion (D6) and command bits
+     * D5 and D3:D1. Use the typed conversion and fault operations.
      */
     MAX31865Status writeRegister(
         uint8_t address,
@@ -346,7 +347,8 @@ public:
     /**
      * @brief Apply through the image engine and add target diagnostic readback.
      * @param address Persistent writable address (CONFIG or threshold byte).
-     * @param value Candidate persistent value; CONFIG command bits are invalid.
+     * @param value Candidate persistent value. For CONFIG, automatic conversion
+     * (D6) and command bits D5 and D3:D1 must be zero.
      * @param[out] readBack Committed only after apply, full-image verification,
      * and the final target read all succeed.
      * @param timeoutMs Nonzero deadline shared by apply and verification.

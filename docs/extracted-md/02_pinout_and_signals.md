@@ -60,9 +60,11 @@ When CS is high, the function table lists the interface in `Disable Reset` mode,
 
 DRDY is active-low and push-pull according to the pin-description table. [Source: MAX31865 RTD-to-Digital Converter, p. 8]
 
-DRDY goes low when a new conversion result is available in the RTD Data Registers. When a read operation of the RTD Data Registers completes, DRDY returns high. [Source: MAX31865 RTD-to-Digital Converter, p. 19]
-
-The AC timing table gives a typical `tDRDYH` of 50 ns from decoding read address 01h or 02h. Figure 9 shows DRDY rising as data transfer begins. [MAX31865, pp. 4, 19]
+DRDY goes low when a new conversion result is available. The prose on p. 19
+describes DRDY returning high on read completion. Figure 9 shows the rise
+as the address byte ends, before CS rises. Reading either RTD byte can
+acknowledge DRDY. The typical `tDRDYH` is 50 ns from decoding 01h or 02h.
+[MAX31865 Rev. 3, pp. 4, 8, 19]
 
 ## Typical Application-Circuit Signal Connections
 
