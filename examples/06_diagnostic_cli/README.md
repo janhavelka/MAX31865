@@ -24,6 +24,10 @@ one-shot with a 250 ms budget.
 - `reg read addr [length]` and `reg dump` are idle diagnostics. Reading
   either RTD byte (01h or 02h) acknowledges DRDY.
 
+Check that `stop confirm` succeeds before ending an active acquisition.
+`end confirm` releases local state without stopping the converter. The
+example's 1000 µs filter RC requires `fault-manual confirm`.
+
 ## Jobs and machine output
 
 `stream` targets a number of successful continuous samples with a finite

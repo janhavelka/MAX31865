@@ -22,7 +22,7 @@ The host results do not establish how often this would occur on a board.
 
 Both traces publish counters 1 and 2. At 91/108 ms the model already has
 conversion 3, but the guarded interval has one millisecond left. The
-[registered tests](../test/conversion_readiness_tests.cpp) passed all
+[registered tests at `e6549f4`](https://github.com/janhavelka/MAX31865/blob/e6549f4ee3bc227d24c0282388aba619860da4f3/test/conversion_readiness_tests.cpp) passed all
 40 cases. The fix separates the nominal schedule in `updateTimedReadiness()`
 from the guard set by `readSampleInternal()`. The guard can skip early
 conversions. With wired DRDY the same model can deliver conversion 3

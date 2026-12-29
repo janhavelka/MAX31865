@@ -88,9 +88,3 @@ An undocumented capability alone provides no evidence of a driver defect.
 No relevant PDF pages used for extraction were unreadable after text extraction and visual inspection.
 
 The typical operating-characteristic plots on datasheet page 6 were summarized by title, axes, visible labels, and conditions. Exact curve data points were not digitized because the PDF provides plots rather than tables of numeric points. [Source: MAX31865 RTD-to-Digital Converter, p. 6]
-
-## Self-Audit Notes
-
-All generated Markdown files were written from the PDFs listed in `00_document_inventory.md`. Non-PDF files in `docs/vendor-reference-code/` were not used as factual sources.
-
-Every register, pin, timing value, fault bit, and conversion formula included in this extraction has a page citation. Open issues above are left unresolved where the PDFs do not provide a definitive resolution.

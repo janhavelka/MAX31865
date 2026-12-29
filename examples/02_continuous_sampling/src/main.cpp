@@ -19,7 +19,10 @@ void setup()
     Serial.println("MAX31865 continuous sampling; loop() owns scheduling.");
 
     const MAX31865Pins pins = board::pins();
-    SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+    if (!board::beginSpi(SPI, pins))
+    {
+        return;
+    }
     const SPISettings settings(board::SPI_CLOCK_HZ, MSBFIRST, SPI_MODE1);
     MAX31865Status status = max31865ArduinoBackendBind(
         backend,

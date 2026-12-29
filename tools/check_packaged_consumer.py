@@ -390,11 +390,10 @@ void setup()
     pins.mosi = 11;
     pins.chipSelect = 10;
     pins.dataReady = 9;
-    SPI.begin(
-        pins.sck,
-        pins.miso,
-        pins.mosi,
-        MAX31865_PIN_UNUSED);
+    if (!SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED))
+    {
+        return;
+    }
     const SPISettings settings(1000000U, MSBFIRST, SPI_MODE1);
     MAX31865Status status = max31865ArduinoBackendBind(
         backend, SPI, settings, 1000000U, pins);

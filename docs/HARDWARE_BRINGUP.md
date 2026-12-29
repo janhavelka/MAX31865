@@ -76,7 +76,8 @@ The driver requires manual detection above 100 us external RC. On a logic
 analyzer, verify at least `200 us + 5 * RC` between the end of the manual
 step-1 frame and the start of step 2. The 200 us comes from the two delays
 in Figure 4. SPI edges alone cannot show when the internal FORCE- switch
-actually opened. Verify that D3:D2 return to zero after step 2.
+actually opened. Check for another 200 us wait after step 2 before the
+driver reads CONFIG to verify D3:D2 returned to zero (Rev. 3, Figure 4).
 
 Threshold registers store a left-shifted 15-bit code; D0 of each threshold LSB
 is don't-care. Verify high/low behavior around both boundaries on real silicon

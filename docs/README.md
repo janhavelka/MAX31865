@@ -15,17 +15,17 @@
 
 ## Audit findings
 
-The 2026-12-29 review found one driver defect, the duplicate continuous
-sample described below. That review used
-[`e6549f4`](https://github.com/janhavelka/MAX31865/tree/e6549f4ee3bc227d24c0282388aba619860da4f3)
-on main. Hardware qualification remains open.
+The duplicate-sample fix and the later Arduino and deadline corrections
+are on `main`. Hardware qualification remains open. The linked reviews
+identify the revisions tested and the limits of the evidence.
 
 | Finding | Disposition | Evidence |
 | --- | --- | --- |
 | [Continuous sampling without DRDY](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md) | Confirmed on `c3bb6b0`, fixed in `355ef50`, unreleased | The model reproduced the duplicate at both notch settings. On `e6549f4` the second poll returned `NoData`. The wired controls passed on both revisions. |
+| [Arduino startup and settling](ARDUINO.md) | Fixed in `54a58cc` | The adapter registers CS before preloading HIGH and compensates for early wakeups. The core rechecks the budget before a fractional delay. |
 | [Retained port](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) | No cherry-pick | The four commits contain a historical adapter that violates today's callback contract, checks for that example, superseded interfaces and an identical wrapper. |
-| [R1 and the ESP-IDF polling audit](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit) | Keep the proposed adapter archived | The 6.0.1 S3 configuration loop has no software deadline. Four simulated register tests verified call order only. The shipped core uses application callbacks. |
-| [R2 and hardware acceptance](https://github.com/janhavelka/MAX31865/blob/main/docs/TESTING.md#required-hil-matrix) | Open evidence gap | Neither branch supplies reviewed board results. A successful serial parse alone leaves `hil_accepted` false. There is no reported board failure. |
+| [ESP-IDF polling](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit) | Keep the proposed adapter archived | The 6.0.1 S3 configuration loop has no software deadline. Four simulated register tests verified call order only. The shipped core uses application callbacks. |
+| [Hardware acceptance](https://github.com/janhavelka/MAX31865/blob/main/docs/TESTING.md#required-hil-matrix) | Open evidence gap | Neither branch supplies reviewed board results. A successful serial parse alone leaves `hil_accepted` false. There is no reported board failure. |
 | [Data-sheet audit](DATASHEET_AUDIT.md) | Corrected documentation | Register mappings and conversion maxima stand. The source notes overstated several typical values as limits. Threshold equality remains a hardware question. |
 
 ### Findings that needed qualification
@@ -42,23 +42,17 @@ on main. Hardware qualification remains open.
 | [Open RTDIN+ lead](https://github.com/janhavelka/MAX31865/blob/main/docs/HARDWARE_BRINGUP.md#before-power) | A floating input can evade a threshold in three- or four-wire circuits. The suggested pull-up needs validation on the actual board. |
 | [Source discrepancies](https://github.com/janhavelka/MAX31865/blob/main/docs/extracted-md/08_variant_differences_and_open_questions.md#cross-document-conflicts-and-ambiguities) | The source notes give an individual decision for each of eight discrepancies and distinguish them from 22 limits on what the references establish. |
 
-All 12 native runners passed locally. The [CI run for `e6549f4`](https://github.com/janhavelka/MAX31865/actions/runs/52135214641)
-passed all 17 jobs. These checks cover host behavior and builds.
-No board measurements were made in this review.
+### Verification history
 
-### Follow-up audit of `5753128`
-
-The follow-up reproduced two Arduino issues in host tests. The adapter now
-registers CS as a GPIO before preloading HIGH and completes a partial
-scheduler tick when a settling sleep returns early. See the [Arduino
-guide](ARDUINO.md) for the pinned framework sources. The core also checks
-the [operation deadline](ARCHITECTURE.md) after a late wake before starting
-the microsecond remainder. Verify the physical edges and waits on hardware.
-
-A separate host replay on 2026-12-29 reproduced both duplicate polls on
-`c3bb6b0`. The corrected tree passed all 624 traces and 3,120 guarded
-intervals in a fresh run of the [offset sweep](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md#results-on-e6549f4).
-Each interval checked every millisecond through the next eligible poll.
+On 2026-12-29 the [initial review](https://github.com/janhavelka/MAX31865/actions/runs/52135214641)
+checked `e6549f4`. The follow-up started from `5753128` and verified the
+[fixes in `54a58cc`](https://github.com/janhavelka/MAX31865/commit/54a58ccef84e8f4619d1071855dbc9b93db817a6).
+All 12 native runners and [17 CI jobs](https://github.com/janhavelka/MAX31865/actions/runs/52509972010)
+passed at that revision. A separate replay reproduced the duplicate on
+`c3bb6b0`. The [offset sweep](https://github.com/janhavelka/MAX31865/blob/main/docs/functional-audit-2026-12-25.md#results-on-e6549f4)
+passed 624 traces covering 3,120 guarded intervals on the fixed code.
+These were host tests and builds. CS edges, settling times and converter
+behavior still need board measurements.
 
 ## Source references
 

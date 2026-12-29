@@ -7,9 +7,9 @@ The implementation was audited against Analog Devices'
 [MAX31865 RTD-to-Digital Converter, Rev. 3 (7/15)](https://www.analog.com/media/en/technical-documentation/data-sheets/MAX31865.pdf).
 The 2026-12-29 review checked the original findings from `153c3d7` against
 `e6549f4`, the native model and the product page, which still listed Rev. 3.
-Page and table references below use that edition. The review found no
-additional driver defect. Hardware timing and threshold equality still
-require [board measurements](TESTING.md).
+Page and table references below use that edition. A [follow-up review](README.md)
+led to the CS startup and settling fixes in `54a58cc`. Hardware timing
+and threshold equality still require [board measurements](TESTING.md).
 
 ADI product-information notifications
 [2571B](https://www.analog.com/media/en/pcn/pcn_2571b.pdf) and

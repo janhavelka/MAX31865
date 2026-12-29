@@ -87,14 +87,3 @@ The datasheet is treated as primary for chip-level electrical limits, timing, re
 | Limitations/caveats/errata-like notes | Covered in `07_initialization_reset_and_operational_notes.md` and `08_variant_differences_and_open_questions.md`. |
 | Formulas/conversion/scaling | Covered in `01_chip_overview.md`, `05_register_map.md`, and `07_initialization_reset_and_operational_notes.md`. |
 | Application-note-only recommendations | Covered in `01_chip_overview.md`, `02_pinout_and_signals.md`, and `07_initialization_reset_and_operational_notes.md`. |
-
-## Pass Review Notes
-
-Pass 1 identified four PDFs, with `max31865_datasheet_rev3_2015-07.pdf` as the
-primary datasheet. Later passes extracted the datasheet tables, register
-descriptions, timing, pin tables, and figures, then added only MAX31865-relevant
-supplemental facts. Targeted re-reads covered datasheet pages 13-19 and 21-24
-plus MAXREFDES42 pages 15-18. Audit findings are reflected in
-`08_variant_differences_and_open_questions.md`.
-
-A second diligence pass re-read the datasheet figure/text map and the supplemental MAX31865-specific passages, then added missed details for ADC saturation behavior, block-diagram connections, exact typical-operating-characteristic plot axes/labels, DRDY operation figure sequencing, application-circuit pin ties, supplemental PT100 range/linearity statements, and fault-flowchart delay sequencing.

@@ -21,7 +21,10 @@ void setup()
     Serial.println("MAX31865 basic bringup; review example-only wiring first.");
 
     const MAX31865Pins pins = board::pins();
-    SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+    if (!board::beginSpi(SPI, pins))
+    {
+        return;
+    }
 
     const SPISettings settings(
         board::SPI_CLOCK_HZ,

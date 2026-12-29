@@ -39,11 +39,12 @@ Use `readSingle()` to finish it or `stop()` to discard it. A D2 voltage fault
 can halt conversion. Once the physical condition clears, `stop()` or
 `recover()` can clear a latched D2 and wait a full conversion interval again.
 
-Stable lifecycle values are `Uninitialized`, `Ready`, `Converting`, and
-`Fault`. Synchronous work does not expose transient states. `Fault` means device
-selection or observed configuration is uncertain; `recover(timeoutMs)` is the
-explicit tracked path that reapplies the stored desired image. The MAX31865 has
-no device-ID register, reset pin, or software-reset command.
+The lifecycle states are `Uninitialized`, `Ready`, `Converting` and
+`Fault`. A loss of CS control, a configuration mismatch or an RTD transfer
+with uncertain completion can put the driver in `Fault`. Use
+`recover(timeoutMs)` to reapply the desired image and return to `Ready`
+with acquisition disarmed. The MAX31865 has no device-ID register,
+reset pin or software-reset command.
 
 ## Status and health
 
@@ -149,9 +150,9 @@ metadata are supplied through `MAX31865ReadOptions`.
 The typed API decodes high/low thresholds, REFIN high/low, RTDIN low, and
 over/undervoltage. Fresh fault cycles clear old latches first. A manual cycle
 waits 200 us for both internal step-1 phases, then at least `5 * external RC`,
-issues step 2, and allows its two internal comparisons to finish. Automatic
-fault detection is rejected before I/O when configured external RC is greater
-than 100 us.
+issues step 2, waits another 200 us and checks CONFIG D3:D2 for completion.
+The driver rejects automatic detection before I/O for configured RC above
+100 us. The [data-sheet audit](DATASHEET_AUDIT.md) explains the timing.
 
 Thresholds can be set/read as 15-bit code, resistance, or temperature. Values
 are encoded left-shifted in the two threshold registers. Threshold LSB D0 is

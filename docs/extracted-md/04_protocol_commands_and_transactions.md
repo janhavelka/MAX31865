@@ -71,9 +71,8 @@ The address continues to increment through all memory locations as long as CS re
 
 If data continues to be clocked in or out, the address loops from `7Fh/FFh` to `00h/80h`. [Source: MAX31865 RTD-to-Digital Converter, p. 17]
 
-Figure 8, `SPI Multibyte Transfer`, shows an address byte followed by data byte 0, data byte 1, and data byte N; it shows both write data on SDI and read data on SDO for the multibyte format. [Source: MAX31865 RTD-to-Digital Converter, p. 18]
-
-In the multibyte transfer figure, the address byte precedes all data bytes while CS remains low; the write path is shown on SDI and the read path is shown on SDO. [Source: MAX31865 RTD-to-Digital Converter, p. 18]
+With CS held low, the address byte precedes data bytes 0 through N.
+Writes use SDI and reads use SDO. [MAX31865 Rev. 3, p. 18, Figure 8]
 
 ## Invalid and Read-Only Access Behavior
 

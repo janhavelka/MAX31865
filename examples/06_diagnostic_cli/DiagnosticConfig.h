@@ -7,7 +7,7 @@
 /**
  * Application-owned wiring and fitted-component values for this standalone
  * diagnostic example. Review every value against the actual board before
- * applying power; none of these values are library defaults.
+ * applying power. The example uses 1000 us RC. The library default is 100 us.
  */
 namespace diagnostic_config
 {

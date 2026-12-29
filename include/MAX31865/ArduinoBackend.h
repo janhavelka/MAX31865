@@ -61,7 +61,8 @@ struct MAX31865ArduinoBusArbiter
  *
  * Arduino SPI cannot report a wire-level error or cancel an in-flight fixed
  * transfer. The nine-byte frame bound and application-selected SPI clock bound
- * normal wire time. `beginTransaction()` scopes settings; it is not a mutex.
+ * normal wire time. `beginTransaction()` scopes settings. Its internal
+ * locking cannot enforce the application's finite shared-bus budget.
  */
 struct MAX31865ArduinoBackend
 {
@@ -102,7 +103,7 @@ struct MAX31865ArduinoBackend
  * @param backend Application-owned backend state to bind.
  * @param spi Borrowed, application-initialized SPI object.
  * @param settings MAX31865 transaction settings. Use MSB first and SPI mode 1
- * or mode 3. Arduino keeps these fields opaque after construction.
+ * or mode 3. The adapter does not inspect platform-specific settings fields.
  * @param spiClockHz Exact clock used to construct `settings`; validated as
  * nonzero and no greater than `max31865_cmd::SPI_MAX_HZ`.
  * @param pins Complete application wiring.

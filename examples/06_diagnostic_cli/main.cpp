@@ -17,7 +17,6 @@ MAX31865BeginConfig beginConfig;
 max31865_cli::TransportObserver transportObserver;
 max31865_cli::BoundedSerialShell shell;
 const MAX31865Pins pins = diagnostic_config::pins();
-bool transportReady = false;
 
 void reportSetup(const char *operation, const MAX31865Status &status)
 {
@@ -51,15 +50,14 @@ uint32_t freeHeapBytes(void *)
 {
     return ESP.getFreeHeap();
 }
-} // namespace
 
-void setup()
+bool setupTransport()
 {
-    diagnostic_config::beginSerial();
-    Serial.println(
-        "MAX31865 diagnostic CLI; real hardware required, no simulated data.");
-
-    SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+    if (!SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED))
+    {
+        Serial.println("SPI setup failed");
+        return false;
+    }
     const SPISettings settings(
         diagnostic_config::SPI_CLOCK_HZ,
         MSBFIRST,
@@ -76,9 +74,18 @@ void setup()
     {
         status = max31865ArduinoConfigureControlPins(backend);
         reportSetup("control_pins", status);
-        transportReady = status.ok();
     }
+    return status.ok();
+}
+} // namespace
 
+void setup()
+{
+    diagnostic_config::beginSerial();
+    Serial.println(
+        "MAX31865 diagnostic CLI; real hardware required, no simulated data.");
+
+    const bool transportReady = setupTransport();
     beginConfig = max31865DefaultBeginConfig();
     beginConfig.transport = max31865_cli::observeTransport(
         transportObserver,

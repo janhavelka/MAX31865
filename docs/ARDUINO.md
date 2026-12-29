@@ -18,7 +18,9 @@ MAX31865 rtd;
 
 MAX31865Status beginRtd() {
   const MAX31865Pins pins{12, 13, 11, 10, MAX31865_PIN_UNUSED};
-  SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+  if (!SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED)) {
+    return MAX31865Status::Error(MAX31865Error::InvalidState, "SPI setup failed");
+  }
   const SPISettings settings(1000000U, MSBFIRST, SPI_MODE1);
   MAX31865Status status =
       max31865ArduinoBackendBind(backend, SPI, settings, 1000000U, pins);
@@ -30,14 +32,20 @@ MAX31865Status beginRtd() {
   config.transport = max31865ArduinoTransport(backend);
   config.initialDeviceConfig.wireMode = MAX31865WireMode::FourWire;
   config.initialDeviceConfig.filter = MAX31865Filter::Hz60;
+  config.rtd.inputFilterTimeConstantUs = 1000U;  // Replace with the fitted RC.
   return rtd.begin(config);
 }
 ```
 
-Binding borrows the SPI object and copies settings and pins without I/O. The
-explicit clock argument must match the value used to construct `SPISettings`;
-the adapter rejects zero or values above 5 MHz. Arduino keeps bit order and mode
-opaque, so MSB-first and mode 1/3 remain an application-visible contract.
+On [Arduino-ESP32 3.3.11](https://github.com/espressif/arduino-esp32/blob/3.3.11/libraries/SPI/src/SPI.cpp#L65-L136),
+`SPI.begin()` returns false if bus startup or pin attachment fails.
+Check it before binding. An already started bus returns true without
+changing its pin assignments.
+
+Binding borrows the SPI object and copies settings and pins without I/O.
+The adapter rejects a zero clock or a value above 5 MHz.
+It does not inspect the [platform-specific SPISettings fields](https://github.com/espressif/arduino-esp32/blob/3.3.11/libraries/SPI/src/SPI.h#L35-L42).
+Pass the same frequency to `SPISettings` and to the binding function.
 SCK, MISO, MOSI, and active-low CS are required and distinct; DRDY may be
 `MAX31865_PIN_UNUSED`. A successful bind or rebind clears `pinsConfigured`.
 `max31865ArduinoConfigureControlPins()` selects `INPUT_PULLUP` for CS, writes
@@ -84,8 +92,11 @@ settings. The application arbiter provides cross-task serialization.
 
 Arduino SPI cannot report a wire-level error or cancel an in-flight transfer.
 The configured clock and nine-byte maximum frame bound ordinary wire time.
-The adapter passes the remaining time to the arbiter, but `transferBytes()`
-has no timeout argument. The core can detect an overrun only after the call
+The adapter passes the remaining time to the application arbiter.
+With HAL locks enabled, [beginTransaction](https://github.com/espressif/arduino-esp32/blob/3.3.11/libraries/SPI/src/SPI.cpp#L199-L216)
+also takes an [internal lock](https://github.com/espressif/arduino-esp32/blob/3.3.11/libraries/SPI/src/SPI.cpp#L28-L35)
+with `portMAX_DELAY`. Neither that lock nor `transferBytes()` takes the
+driver's timeout. The core can detect an overrun only after a callback
 returns. A stuck MISO line can appear as a register mismatch.
 
 ## Example wiring
@@ -94,6 +105,10 @@ returns. A stuck MISO line can appear as a register mismatch.
 mode, 50/60 Hz notch choice, measured RREF, RTD R0, and fitted filter RC. Review
 all values for the actual board. It is not installed configuration and must not
 become library policy.
+
+The library defaults to 100 µs RC. Both example configuration headers
+use 1000 µs, which requires the manual fault cycle. Set the RC from the
+actual circuit before measuring.
 
 The first five examples demonstrate focused lifecycle, continuous, one-shot,
 fault, and RTD-configuration workflows. They create no task and use no dynamic

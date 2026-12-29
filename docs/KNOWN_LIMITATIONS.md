@@ -26,7 +26,9 @@
 - Raw reads covering RTD register 01h or 02h and `dumpRegisters()` can
   acknowledge DRDY high. These diagnostics require `Ready` and return
   `Busy` during managed acquisition.
-- Arduino SPI cannot report wire-level failure or cancel an in-flight transfer.
+- Check `SPI.begin()` before binding. Arduino SPI cannot report wire-level
+  failure or cancel an in-flight transfer. The [framework lock and transfer](ARDUINO.md)
+  can outlast the driver's deadline.
   Register mismatch may be the only visible evidence of a physical bus fault.
 - Methods are synchronous, not ISR-safe, and not internally thread-safe. The
   application owns instance serialization and shared-SPI arbitration.
@@ -47,8 +49,8 @@
 - A disconnected RTDIN+ in 3-/4-wire circuits can float and evade reliable
   threshold detection. The documented 10 Mohm RTDIN+-to-BIAS workaround is a
   hardware design choice and needs board-level validation.
-- Automatic fault-cycle timing is supported only for external RC <= 100 us.
-  Larger RC requires the manual sequence.
+- The driver rejects automatic fault detection above 100 µs external RC.
+  The data sheet recommends manual timing above that value.
 - The [data-sheet audit](DATASHEET_AUDIT.md)
   records conflicting threshold comparisons. The register text and native
   model include equality, while Figure 4 and Tables 10–12 use strict

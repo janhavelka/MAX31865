@@ -28,17 +28,22 @@ The 2026-12-01 [ESP-IDF 6.0.1 audit](ESP_IDF.md#esp-idf-601-polling-audit)
 found no software deadline on the ESP32-S3 configuration wait. On
 2026-12-29 all four [host probe cases](../test/idf_polling_probe.cpp)
 passed against the pinned SDK. Simulated acknowledgement establishes
-the order of operations only. The [archive](archive/native-esp-idf/README.md)
-records what evidence would justify revisiting the proposed adapter.
+the order of operations only.
+
+The [original adapter and diagnostic application plans](https://github.com/janhavelka/MAX31865/tree/c6df09b24b95a5e9ddcbf4a62354b321362d5176/docs/archive/native-esp-idf)
+remain archived in Git history. Reopening requires evidence that every
+transfer returns within its remaining budget with the transaction complete,
+CS safe to release and the caller's buffers reusable, including on failure.
 
 ## R2 · Hardware acceptance open
 
 The [hardware matrix](TESTING.md#required-hil-matrix) requires reviewed
 measurements for the actual firmware, boards and fixtures. A successful
 serial parse leaves [`hil_accepted` false](../tools/run_max31865_hil.py).
-Neither reviewed tip contains accepted results. The 20 offline
-[parser tests](../tools/test_run_max31865_hil_parser.py) passed. This
-leaves qualification open without implying a board failure.
+Neither reviewed tip contains accepted results. The 20 offline tests at
+`e6549f4` passed. At `54a58cc` the [parser suite](https://github.com/janhavelka/MAX31865/blob/54a58ccef84e8f4619d1071855dbc9b93db817a6/tools/test_run_max31865_hil_parser.py)
+passed 21 cases, including a simulated successful serial session that
+still requires hardware review.
 
 ## Comparison history
 
@@ -52,6 +57,7 @@ records counts at each comparison against the same port tip,
 | 2026-12-27 audit | `153c3d7` | 23 | 4 |
 | 2026-12-27 cleanup review | `ba90938` | 27 | 4 |
 | 2026-12-29 findings review | `e6549f4` | 29 | 4 |
+| 2026-12-29 follow-up | `54a58cc` | 35 | 4 |
 
 The [full historical comparison and verification log](https://github.com/janhavelka/MAX31865/blob/ba909389e03244c4e26a3d3550b6f91b9e65c031/docs/RETAINED_BRANCH_AUDIT.md)
 includes the original snapshots and SDK observations. A commit ID alone

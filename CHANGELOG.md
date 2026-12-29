@@ -30,49 +30,47 @@ publication is explicitly authorized.
 
 ### Changed
 
-- Applications select pins, wire mode, notch and fitted component values.
-  They own scheduling, serialization, retries and recovery policy.
-- Settings reads avoid RTD registers. Immediate reads and full dumps can
-  acknowledge DRDY. CLI wiring output reports the startup configuration.
-- Consolidated the integration guides, timing guidance and audit decisions.
-  The Arduino quick start now takes a measurement and checks its status.
+- The application selects pins, wire mode, notch and fitted component values
+  and owns scheduling, serialization and recovery policy.
+- Settings reads skip RTD registers. Immediate reads and full dumps can
+  acknowledge DRDY. CLI `wiring` reports startup choices and `settings`
+  reads the configured device.
+- The [Arduino quick start](https://github.com/janhavelka/MAX31865/blob/main/README.md)
+  distinguishes register checks from temperature readings. The guides
+  explain the examples' 1000 µs filter RC, the driver's 100 µs automatic
+  fault-cycle cutoff and how to stop acquisition before unbinding.
 
 ### Fixed
 
-- On ESP32-S2/S3 the Arduino adapter now registers CS as a GPIO before
-  preloading it high. It also completes the missing fraction of a scheduler
-  tick when an early wake would shorten a settling delay.
-- Split settling waits now recheck the operation deadline after sleep
-  before starting the remaining microsecond delay.
-- A late continuous read without DRDY could publish one conversion twice.
-  At 60/50 Hz the first wait is 56/67 ms. Each consumed RTD frame starts
-  a 19/22 ms guard, even after an immediate read or a committed timeout.
-  Overrun estimates retain the original cadence.
-- Voltage-fault handling accounts for elapsed periods through the first
-  observed D2 halt, freezes the estimate during the halt and restarts the
-  full first interval on the first observed clear.
-- SPI, readiness and cleanup share a finite deadline. Ambiguous transfers
-  and lost CS control require explicit recovery. Late frames preserve
-  caller outputs, and cleanup retains the original failure and timeout evidence.
+- All six Arduino examples check SPI startup before binding. If it fails,
+  the diagnostic CLI remains available for local inspection.
+- The ESP32-S2/S3 adapter registers CS before preloading it high and
+  completes a partial scheduler tick when a settling sleep returns early.
+  Split waits recheck the operation deadline before the remaining delay.
+- Continuous reads without DRDY no longer publish one conversion twice.
+  At 60/50 Hz, the first wait is 56/67 ms. Consuming a frame starts a
+  19/22 ms guard, including after an immediate read or a committed timeout.
+- Without DRDY, continuous overrun estimates follow the nominal 18/21 ms
+  cadence until software observes voltage fault D2. The first observed
+  clear restarts the full first interval.
+- SPI, readiness and normal cleanup share a finite deadline. Late frames
+  preserve caller outputs. Uncertain RTD transfer completion or loss of
+  CS control can require explicit recovery.
 - Conversion starts flush stale RTD data. One-shot reads restore idle bias
-  before returning to `Ready`. A readiness timeout leaves the result armed.
-- Fault cycles clear old latches, enforce the automatic-cycle RC limit and
-  wait for both manual step-1 phases and external settling. Threshold
-  verification ignores the undefined low bit.
+  before returning to `Ready`. A readiness timeout can leave the result armed.
+- Fault cycles clear old latches and honor both manual waits and external
+  settling. Threshold verification ignores the undefined low bit.
 - Callendar–Van Dusen conversion checks the configured domain, including
   endpoints and custom curves with zero-valued polynomial terms.
-- `probe()` checks register consistency without writing thresholds or
-  changing counters and last-operation status.
+- `probe()` checks register consistency without changing counters or
+  last-operation status. A mismatch can still put the driver in `Fault`.
 
 ### Removed
 
 - Legacy boolean error APIs, driver-owned platform resources and reset
   operations unsupported by the device.
-- Unused private register storage and duplicate conversion state. The public
-  API is unchanged. Rebuild consumers with the matching headers and sources
-  because the driver object's layout changed.
-- Obsolete FreeRTOS test stubs and the separate Unity test entry point.
-  The native suite includes the startup and pre-initialization checks.
-- Completed work instructions and obsolete native integration plans. The
-  [audit decisions](https://github.com/janhavelka/MAX31865/blob/main/docs/README.md#audit-findings)
-  retain the evidence and outstanding hardware requirements.
+- Redundant private register storage and conversion state. Rebuild consumers
+  with matching headers and sources after the driver layout change.
+- Obsolete FreeRTOS test stubs, the separate Unity test entry point and
+  completed work instructions. The [audit index](https://github.com/janhavelka/MAX31865/blob/main/docs/README.md#audit-findings)
+  retains the integration decisions and outstanding hardware requirements.

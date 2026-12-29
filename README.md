@@ -15,20 +15,22 @@ qualification and release approval remain open.
 
 ## First reading on Arduino
 
-For a checkout, edit `examples/common/BoardConfig.h` for examples 01–05.
-The standalone CLI uses `examples/06_diagnostic_cli/DiagnosticConfig.h`.
-Check the pins, physical wire mode, notch frequency, measured reference
-resistor, RTD nominal resistance and external filter RC against your board.
-The examples use SPI mode 1 at 1 MHz and 115200 baud serial output.
-The adapter registers CS as a pulled-up input before preloading it high
-and enabling output. It compensates for early scheduler wakeups during
-settling. The driver checks the remaining budget after a sleep before
-starting any fractional delay. Verify CS startup and timing on the board.
+1. Check the wiring and set the pins, wire mode, notch frequency, measured
+   reference resistance, RTD nominal resistance and input filter RC. Edit
+   `examples/common/BoardConfig.h` for examples 01–05 or
+   `examples/06_diagnostic_cli/DiagnosticConfig.h` for the CLI.
+2. Build the register check first. On Windows run
+   `.\scripts\pio.cmd run -e ex_bringup_s3` or select `ex_bringup_s2`.
+   It checks the configuration and prints health without taking a temperature.
+3. For temperature readings, build `ex_one_shot_s3` or `ex_one_shot_s2`.
+   The examples use SPI mode 1 at 1 MHz and 115200 baud serial output.
+   Building alone does not flash a board.
 
-Build the bring-up example on Windows with `.\scripts\pio.cmd run -e ex_bringup_s3`
-or select `ex_bringup_s2`. The [Arduino guide](https://github.com/janhavelka/MAX31865/blob/main/docs/ARDUINO.md)
-covers the adapter and the [bring-up guide](https://github.com/janhavelka/MAX31865/blob/main/docs/HARDWARE_BRINGUP.md)
-covers checks on a connected board.
+The examples specify a 1000 µs filter RC. The library default is 100 µs.
+Use the fitted value. Above 100 µs the driver requires manual fault detection.
+See the [Arduino guide](https://github.com/janhavelka/MAX31865/blob/main/docs/ARDUINO.md)
+for CS startup and settling, and the [bring-up guide](https://github.com/janhavelka/MAX31865/blob/main/docs/HARDWARE_BRINGUP.md)
+for analyzer checks.
 
 This sketch takes a single reading on a dedicated SPI bus. The example
 uses a four-wire PT100 and no DRDY pin. Replace the wiring and component
@@ -46,7 +48,10 @@ MAX31865 rtd;
 void setup() {
   Serial.begin(115200);
   const MAX31865Pins pins{12, 13, 11, 10, MAX31865_PIN_UNUSED};
-  SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED);
+  if (!SPI.begin(pins.sck, pins.miso, pins.mosi, MAX31865_PIN_UNUSED)) {
+    Serial.println("SPI setup failed");
+    return;
+  }
 
   const SPISettings settings(1000000U, MSBFIRST, SPI_MODE1);
   MAX31865Status status =
@@ -91,7 +96,7 @@ repeated acquisition example.
 | Poll from an application loop | `startContinuous(timeoutMs)`, then `poll(sample)` | `NoData` when no fresh result is ready. |
 | Check without consuming | `dataReady(ready)` | One readiness check. `tick(nowMs)` only advances local timing. |
 | Consume an armed result | `readSingle(sample, timeoutMs)` | A zero timeout checks once without sleeping. |
-| Inspect buffered data | `readSample(sample)` | May repeat an old result and acknowledges the RTD registers. |
+| Inspect buffered data | `readSample(sample)` | Can repeat a result and acknowledge DRDY. Rejected while a one-shot is armed. |
 
 With DRDY wired, only a low pin proves readiness. Without DRDY, continuous
 sampling uses the following millisecond limits.
@@ -102,7 +107,8 @@ sampling uses the following millisecond limits.
 | 50 Hz | 67 ms | 21 ms | 22 ms later |
 
 The driver rounds up to whole milliseconds and adds a 1 ms clock guard.
-Even an immediate read restarts the guard. This can skip conversions.
+An immediate read also restarts the guard. Repeating it too often can
+postpone fresh reads indefinitely.
 `overrunCount` estimates missed periods on the original 18/21 ms schedule.
 Call `tick()` or check readiness at intervals shorter than 2^31 ms
 (about 24.9 days). The [data-sheet audit](https://github.com/janhavelka/MAX31865/blob/main/docs/DATASHEET_AUDIT.md)
@@ -116,15 +122,15 @@ explains these choices against [MAX31865 Rev. 3, pp. 3–4, Note 5](https://www.
 - Check every `MAX31865Status` before using a sample. A `DeviceFault` frame
   can contain diagnostic fields without a valid temperature. `health()`
   returns a snapshot without I/O.
-- `probe()` reads configuration and faults while idle. It preserves counters
-  and last-operation status. A mismatch or loss of chip-select control can
-  put the driver in `Fault`. The chip has no identification register.
+- `probe()` checks configuration and faults in `Ready` or `Fault`. It
+  preserves counters and last-operation status. A mismatch or loss of CS
+  control can put the driver in `Fault`. The chip has no identification register.
 - A voltage fault can halt conversions beyond their normal limits. The
   driver checks latched D2 and waits a full first interval after observing
   it clear in continuous mode without DRDY.
-- `stop(timeoutMs)` restores the configured idle bias. `end()` and destruction
-  only release local state. Successful `recover(timeoutMs)` returns to
-  `Ready` with acquisition disarmed.
+- Check `stop(timeoutMs)` before releasing the bus. A successful stop
+  restores idle bias. `end()` and destruction perform no I/O.
+- Successful `recover(timeoutMs)` returns to `Ready` with acquisition disarmed.
 
 ## Examples and verification
 

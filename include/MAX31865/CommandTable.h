@@ -141,11 +141,11 @@ static constexpr uint32_t MANUAL_FAULT_PHASE_US = 100U;
 static constexpr uint32_t MANUAL_FAULT_STEP1_TO_OPEN_US = 200U;
 /** Software wait for the two phases in Rev. 3 Fig. 4. Check D3:D2 for completion. */
 static constexpr uint32_t MANUAL_FAULT_STEP2_MAX_US = 200U;
-/** Automatic fault timing supports at most this external RC time constant. */
+/** Driver cutoff for automatic detection. Rev. 3 recommends manual timing above it. */
 static constexpr uint32_t AUTO_FAULT_MAX_RC_US = 100U;
 /** External-settling multiplier required between manual fault phases. */
 static constexpr uint32_t MANUAL_FAULT_SETTLE_MULTIPLIER = 5U;
-/** Additional one-shot settling delay after 10.5 external RC constants. */
+/** Additional bias settling delay after 10.5 external RC constants. */
 static constexpr uint32_t BIAS_SETTLE_EXTRA_US = 1000U;
 /** Numerator for the exact 10.5 RC-time-constant settling multiplier. */
 static constexpr uint32_t BIAS_SETTLE_MULTIPLIER_NUMERATOR = 21U;

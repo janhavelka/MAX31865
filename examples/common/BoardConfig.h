@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <SPI.h>
 
 #include "MAX31865/Config.h"
 
@@ -19,8 +20,8 @@ static constexpr uint32_t SERIAL_WAIT_MS = 3000U;
 static constexpr uint32_t SPI_CLOCK_HZ = 1000000U;
 static constexpr uint32_t OPERATION_TIMEOUT_MS = 250U;
 
-// These are measurement-board values, not library defaults. Enter the actual
-// RTD wiring and mains-notch choice plus the measured fitted components.
+// Match the RTD wiring, mains notch and measured components to the board.
+// The example uses 1000 us RC. The library default is 100 us.
 static constexpr MAX31865WireMode WIRE_MODE = MAX31865WireMode::FourWire;
 static constexpr MAX31865Filter FILTER = MAX31865Filter::Hz60;
 static constexpr float REFERENCE_RESISTOR_OHMS = 400.0F;
@@ -35,6 +36,16 @@ static constexpr MAX31865Pins pins()
         PIN_MOSI,
         PIN_CS,
         PIN_DRDY};
+}
+
+inline bool beginSpi(SPIClass &spi, const MAX31865Pins &wiring)
+{
+    if (!spi.begin(wiring.sck, wiring.miso, wiring.mosi, MAX31865_PIN_UNUSED))
+    {
+        Serial.println("SPI setup failed");
+        return false;
+    }
+    return true;
 }
 
 inline void beginSerial()

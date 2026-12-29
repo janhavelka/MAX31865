@@ -32,11 +32,18 @@ change CLI settings. Reading RTD data can acknowledge DRDY. Both `poll` and
 `wait` restore idle CONFIG when they consume a one-shot. Commands use finite
 driver deadlines and never retry or invoke `recover()` implicitly.
 
-After successful Arduino transport setup, the CLI attempts `begin()` once at
+If SPI or control-pin setup fails, the CLI reports the failure and remains
+available for local inspection. It skips device initialization. After
+successful transport setup, the CLI attempts `begin()` once at
 startup. This can write the configured image and clear latched faults before
 the first command. A later `begin confirm` uses the startup settings and
 current CLI timeout. Changes made with commands such as `wire` and `filter`
 do not survive `end confirm` followed by `begin confirm`.
+
+Use `stop confirm` and check its result before `end confirm` if acquisition
+is active. The latter only releases local state and cannot switch off a
+running converter. The example's 1000 µs RC requires `fault-manual confirm`.
+Only use `fault-auto confirm` with a fitted and configured RC of at most 100 µs.
 
 ## Command catalog
 
@@ -135,18 +142,17 @@ and named status, detail, and elapsed milliseconds. Parsing/confirmation/job
 gate rejections also close the boundary, so a host can correlate completion
 without waiting for a prompt.
 
-`format machine` disables the prompt and emits typed payload observations with
-the prefix `REC`. Each synchronous command boundary contains exactly one
-`REC result` carrying that command's ID; cache-only and observation commands
-emit an explicit success result even when their payload needs no driver call.
-Asynchronous job-step failures can later add results using the ID of the command
-that started the job. Records cover results, samples, decoded faults, readiness,
-settings, health/counters, transport callback accounting, registers,
-conversions, and correlated job start/progress/end data. `REC result` includes
-numeric/name status, `detail`, operation, and its owning command ID. Register
-read/readback/test observations and the register-read/register-dump DRDY
-warnings are also `REC` records; only `COMMAND_*` and `JOB_*` boundary records
-intentionally omit that prefix.
+`format machine` disables the prompt and selects `REC` records immediately.
+`format human` switches back before reporting its own result. In machine
+mode, match the single `REC result` for a command by its `id`. That record
+includes the operation, numeric and named status, and `detail`. Commands
+that only print cached data also emit a result.
+
+A job uses its originating command ID for later failures. During `cancel`
+or `stop`, a `job_first_failure` or `job_cleanup` result can appear inside
+the new command boundary with the original ID. Keep these records separate
+from the result of the command that ended the job.
+
 Use `command_id` on `JOB_BEGIN` and `JOB_END` to correlate a job with the
 command that started it. Job-step results use that command's `id`. Payloads
 such as `REC sample` and `REC job_end` do not carry their own command ID.

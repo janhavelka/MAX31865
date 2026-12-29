@@ -56,7 +56,7 @@ The datasheet states that common PT-RTD nominal resistance values at 0degC are 1
 
 The datasheet lists platinum RTD characteristics as a wide temperature range to over +800degC, excellent accuracy and repeatability, and reasonable linearity. [Source: MAX31865 RTD-to-Digital Converter, p. 10]
 
-The datasheet defines the average slope between 0degC and +100degC as alpha (alpha), and states that two widely used alpha values are 0.00385 and 0.00392, corresponding to the IEC 751 (PT100) and SAMA standards. [Source: MAX31865 RTD-to-Digital Converter, p. 10]
+The datasheet defines the average slope between 0degC and +100degC as alpha, and states that two widely used alpha values are 0.00385 and 0.00392, corresponding to the IEC 751 (PT100) and SAMA standards. [Source: MAX31865 RTD-to-Digital Converter, p. 10]
 
 The datasheet provides the Callendar-Van Dusen equation for RTD resistance:
 
