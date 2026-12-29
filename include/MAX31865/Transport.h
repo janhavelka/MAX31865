@@ -38,9 +38,10 @@ struct MAX31865TransportCapabilities
  * and initializes the complete RX buffer. It neither controls CS nor locks the
  * bus. The application configures that transfer MSB-first, with CPHA=1 (SPI
  * mode 1 or mode 3), at no more than `max31865_cmd::SPI_MAX_HZ`; the neutral
- * core cannot inspect those platform settings. `setChipSelect` is required
- * because MAX31865 commands and one-shot/fault cycles are committed by the CS
- * rising edge. `lockBus`/`unlockBus` are either both null for a dedicated or
+ * core cannot inspect those platform settings. The core uses `setChipSelect`
+ * to control frame timing. CS rising triggers a requested one-shot and
+ * serves as the timing reference for automatic fault detection.
+ * `lockBus`/`unlockBus` are either both null for a dedicated or
  * single-owner bus, or both non-null and shared by every client of that SPI
  * host.
  *

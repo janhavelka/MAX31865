@@ -53,9 +53,9 @@ dereference the backend; a live rebind would otherwise mix stale capabilities
 with new pins, settings, or arbiter state.
 
 Use MSB-first SPI mode 1 or mode 3 at no more than the data-sheet 5 MHz limit.
-Examples use mode 1 at 1 MHz. Hardware-controlled/automatic CS must be disabled:
-the core owns each CS edge because one-shot and fault commands are committed
-when CS rises.
+Examples use mode 1 at 1 MHz. Disable hardware CS so the core controls
+each edge. CS rising triggers a requested one-shot and serves as the
+timing reference for automatic fault detection.
 
 Do not pass a transport to driver `begin()` before control-pin configuration
 succeeds. If that precondition is violated, call `end()`, configure the backend,

@@ -49,7 +49,7 @@ For operation in noisy environments, the datasheet states that a filter capacito
 
 After an overvoltage or undervoltage fault, after a fault-detection cycle, or after enabling VBIAS, the datasheet states to always allow settling time of the input filter before restarting the ADC. It recommends at least five time constants plus an additional 1 ms for protection devices to stabilize to achieve specified accuracy. [Source: MAX31865 RTD-to-Digital Converter, p. 19]
 
-Settling-delay guidance differs by context: the one-shot/VBIAS text uses 10.5 time constants plus 1 ms, while the Applications Information text recommends five time constants plus 1 ms after faults, fault-detection cycles, or enabling VBIAS. This is recorded as an unresolved wording difference in `08_variant_differences_and_open_questions.md`. [Conflict: MAX31865 RTD-to-Digital Converter, p. 13 vs MAX31865 RTD-to-Digital Converter, p. 19]
+The one-shot minimum after enabling VBIAS (p. 13) also satisfies the general restart recommendation (p. 19). Note 4 on p. 4 ties the longer RC wait to 15-bit settling.
 
 The typical application circuits label CI as 10 nF for a 1 kOhm RTD and 100 nF for a 100 Ohm RTD. [Sources: MAX31865 RTD-to-Digital Converter, p. 1; MAX31865 RTD-to-Digital Converter, p. 24; Temperature Sensor Tutorial, p. 7]
 

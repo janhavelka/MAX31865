@@ -6,7 +6,7 @@ The datasheet provides top-view pin configurations for a 20-pin TQFN package mar
 
 The TQFN figure shows an exposed pad (`EP`) on the bottom side of the package; the pin-description table states that the exposed pad applies to the TQFN package only and must connect to GND1. [Source: MAX31865 RTD-to-Digital Converter, p. 7; MAX31865 RTD-to-Digital Converter, p. 8]
 
-Pin-name ambiguity: the SSOP top-view pin-configuration figure labels pin 19 as `GND`, while the pin-description table identifies SSOP pin 19 as `GND1`. This extraction preserves the table name `GND1` for the pin-description table and records the figure/table naming difference as an ambiguity. [Conflict: MAX31865 RTD-to-Digital Converter, p. 7 vs MAX31865 RTD-to-Digital Converter, p. 8]
+The SSOP drawing labels pin 19 `GND` (p. 7). The pin table identifies the same pin as analog ground `GND1` and specifies connection to `GND2` (p. 8).
 
 ## Pin Description Table
 
@@ -62,7 +62,7 @@ DRDY is active-low and push-pull according to the pin-description table. [Source
 
 DRDY goes low when a new conversion result is available in the RTD Data Registers. When a read operation of the RTD Data Registers completes, DRDY returns high. [Source: MAX31865 RTD-to-Digital Converter, p. 19]
 
-The AC timing table also specifies `Address 01h or 02h Decoded to DRDY High` (`tDRDYH`) as 50 ns after RTD register read access. [Source: MAX31865 RTD-to-Digital Converter, p. 4]
+The AC timing table gives a typical `tDRDYH` of 50 ns from decoding read address 01h or 02h. Figure 9 shows DRDY rising as data transfer begins. [MAX31865, pp. 4, 19]
 
 ## Typical Application-Circuit Signal Connections
 

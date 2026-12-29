@@ -74,7 +74,7 @@ The design solution states that the PT100 overtemperature resistance range is 18
 
 The design solution states that, using the Callendar-Van Dusen equation, the maximum RTD end-point linearity error is approximately 4.34% whether using PT100 or PT1000. [Source: Achieve High-Accuracy Temperature Measurement in Your Precision Designs, p. 2]
 
-The design solution states that the MAX31865 with an RTD provides 0.03125degC resolution across a -200degC to +850degC temperature range with 0.5degC accuracy; this statement is preserved as supplemental wording, and the range/IC-operating-range ambiguity is recorded in `08_variant_differences_and_open_questions.md`. [Source: Achieve High-Accuracy Temperature Measurement in Your Precision Designs, p. 3]
+Design Solution 67 (p. 3) discusses the -200 to +850 degree C sensing range. The MAX31865 data sheet calls the 0.03125 degree C resolution nominal because it varies with RTD nonlinearity (p. 1). The IC itself operates at ambient temperatures from -40 to +125 degrees C (pp. 2, 25).
 
 ## RTD Measurement Principle
 

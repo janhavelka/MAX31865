@@ -23,8 +23,9 @@
 - A protected-input voltage fault halts ADC updates. D2 can remain latched
   after the physical condition clears. During one-shot cleanup, `stop()`
   can clear the latch and wait another full conversion interval.
-- Reading RTD registers 01h/02h acknowledges DRDY high. Raw reads and
-  `dumpRegisters()` can consume readiness and are Ready-only diagnostics.
+- Raw reads covering RTD register 01h or 02h and `dumpRegisters()` can
+  acknowledge DRDY high. These diagnostics require `Ready` and return
+  `Busy` during managed acquisition.
 - Arduino SPI cannot report wire-level failure or cancel an in-flight transfer.
   Register mismatch may be the only visible evidence of a physical bus fault.
 - Methods are synchronous, not ISR-safe, and not internally thread-safe. The
@@ -51,7 +52,8 @@
 - The [data-sheet audit](DATASHEET_AUDIT.md#fault-and-diagnostic-audit)
   records conflicting threshold comparisons. The register text and native
   model include equality, while Figure 4 and Tables 10–12 use strict
-  comparisons. Verify equality on hardware if it matters to the application.
+  comparisons. The [hardware matrix](TESTING.md#required-hil-matrix)
+  includes equality at both thresholds.
 - `end()` and destruction deliberately perform no I/O. Applications requiring
   a proven normally-off ADC must call bounded `stop()` before releasing the
   transport.

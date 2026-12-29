@@ -164,9 +164,10 @@ public:
     /**
      * @brief Check readiness exactly once.
      * @note DRDY is readiness-authoritative when provided. If it remains high
-     * after the maximum horizon, one bounded FAULT_STATUS read detects D2 ADC
-     * halt. Without DRDY, elapsed timing plus the same D2 check is used. Output
-     * is preserved on failure.
+     * after the maximum horizon, one bounded FAULT_STATUS read checks for a
+     * latched D2 voltage fault. D2 can outlast the ADC halt. Without DRDY,
+     * the driver uses elapsed timing and the same D2 check. Output is
+     * preserved on failure.
      */
     MAX31865Status dataReady(bool &out);
     /**
@@ -238,8 +239,8 @@ public:
     /**
      * @brief Read/decode latched fault status; asserted bits return DeviceFault.
      * @note In continuous mode without DRDY, observing a voltage fault
-     * suspends elapsed overrun estimates. Observing D2 clear restarts the
-     * full first-conversion wait.
+     * suspends elapsed overrun estimates. The first subsequent observation
+     * of D2 clear restarts the full first-conversion wait.
      * @param[out] out Committed on success or DeviceFault.
      * @param timeoutMs Zero permits one immediate attempt; otherwise the
      * nonzero whole-operation deadline.
@@ -247,12 +248,12 @@ public:
     MAX31865Status readFaultStatus(
         MAX31865FaultStatus &out,
         uint32_t timeoutMs);
-    /** @brief Clear latched fault bits with the required isolated D1 command. */
+    /** @brief Request a latch clear with the isolated D1 command in Ready. */
     MAX31865Status clearFaults(uint32_t timeoutMs);
     /**
      * @brief Clear stale faults and run one fresh automatic fault cycle.
      * @note Rejected before I/O when the configured external RC time constant is
-     * greater than 100 us, for which the data sheet requires manual timing.
+     * greater than 100 us, for which the data sheet recommends manual timing.
      * @note After a transient command may commit, deadline expiry permits one
      * no-wait restore attempt; output is committed only after restore succeeds.
      */
@@ -270,7 +271,11 @@ public:
         MAX31865FaultStatus &out,
         uint32_t timeoutMs);
 
-    /** @brief Set ordered inclusive 15-bit thresholds under one nonzero deadline. */
+    /**
+     * @brief Set ordered 15-bit thresholds under one nonzero deadline.
+     * @note Equal low and high codes are allowed. Rev. 3 gives conflicting
+     * comparisons at exact equality (pp. 11-12, 16, 22-23).
+     */
     MAX31865Status setFaultThresholdsRaw(
         const MAX31865FaultThresholds &thresholds,
         uint32_t timeoutMs);
@@ -362,9 +367,10 @@ public:
         size_t &count,
         uint32_t timeoutMs);
     /**
-     * @brief Restore writable POR values and explicitly clear latched faults.
-     * @note This is not a device reset; read-only RTD data is unaffected and a
-     * persistent voltage fault can reassert immediately.
+     * @brief Restore defined writable POR fields and request a fault clear.
+     * @note This operation writes only CONFIG and thresholds. Verification
+     * ignores threshold LSB D0. A persistent voltage fault can reassert
+     * immediately.
      */
     MAX31865Status restoreWritableDefaults(uint32_t timeoutMs);
     /**

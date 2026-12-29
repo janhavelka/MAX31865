@@ -51,40 +51,40 @@ Conditions for the electrical characteristics table are `3.0 V <= VDD <= 3.6 V`,
 
 The datasheet states that parametric min/max values shown in the Electrical Characteristics table are guaranteed and that other parametric values quoted in the datasheet are provided for guidance. [Source: MAX31865 RTD-to-Digital Converter, p. 26]
 
-Where a value's min/typ/max column was not unambiguously separable from the extracted table text, the value is retained in the `Datasheet value` column without assigning an undocumented min/typ/max category.
+Column positions were checked against the rendered tables on pp. 2-3. Note 3 on p. 4 excludes typical values from guaranteed limits.
 
-| Parameter | Symbol | Conditions | Min | Typ | Max | Datasheet value | Units | Source |
-|---|---|---|---:|---:|---:|---|---|---|
-| ADC resolution | - | No missing codes | - | 15 | - | - | Bits | [Source: MAX31865 RTD-to-Digital Converter, p. 2] |
-| ADC full-scale input voltage, RTDIN+ - RTDIN- | - | - | - | - | - | REFIN+ - REFIN- | V | [Source: MAX31865 RTD-to-Digital Converter, p. 2] |
-| ADC common-mode input range | - | - | 0 | - | VBIAS | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Input leakage current | - | RTDIN+, RTDIN-, 0degC to +70degC, on-state | - | - | 2 | - | nA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Input leakage current | - | RTDIN+, RTDIN-, -40degC to +85degC, on-state | - | - | 5 | - | nA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Input leakage current | - | RTDIN+, RTDIN-, -40degC to 100degC, on-state | - | - | 14 | - | nA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Bias voltage | VBIAS | - | 1.95 | 2.00 | 2.06 | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Bias voltage output current | IOUT | - | 0.2 | - | 5.75 | - | mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Bias voltage load regulation | - | IOUT <= 5.75 mA | - | - | 30 | - | mV/mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Bias voltage startup time | - | Note 4 | - | - | 10 | - | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| ADC full-scale error | - | - | - | - | - | +/-1 | LSB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| ADC integral nonlinearity | - | Differential input, endpoint fit, 0.3 x VBIAS <= VREF <= VBIAS | - | - | - | +/-1 | LSB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| ADC offset error | - | - | -3 | - | +3 | - | LSB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Noise over Nyquist bandwidth | - | Input referred | - | 150 | - | - | uV RMS | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Common-mode rejection | - | - | - | 90 | - | - | dB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| 50/60 Hz noise rejection | - | Fundamental and harmonics | - | 82 | - | - | dB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Temperature conversion time | tCONV | Continuous conversion, 60 Hz notch | - | 16.7 | 17.6 | - | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Temperature conversion time | tCONV | Single conversion, 60 Hz notch | - | 52 | 55 | - | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Temperature conversion time | tCONV | Single conversion, 50 Hz notch | - | 62.5 | 66 | - | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Temperature conversion time | tCONV | Continuous conversion, 50 Hz notch | - | 20 | 21 | - | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Automatic fault detection cycle time | - | From CS high to cycle complete | - | 550 | 600 | - | us | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Power-supply rejection | - | - | - | 1 | - | - | LSB/V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Power-supply current | IDD Shutdown | Bias off, ADC off | - | 1.5 | 3 | - | mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Power-supply current | IDD | Bias on, active conversion | - | 2 | 3.5 | - | mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Power-on reset voltage threshold | - | - | 2 | 2.27 | - | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Power-on reset voltage hysteresis | - | - | - | 120 | - | - | mV | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Input capacitance | CIN | Logic inputs | - | 6 | - | - | pF | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Input leakage current | IL | Logic inputs | -1 | - | +1 | - | uA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Output high voltage | VOH | IOUT = -1.6 mA | VDVDD - 0.4 | - | - | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
-| Output low voltage | VOL | IOUT = 1.6 mA | - | - | 0.4 | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Parameter | Symbol | Conditions | Min | Typ | Max | Units | Source |
+|---|---|---|---:|---:|---:|---|---|
+| ADC resolution | - | No missing codes | - | 15 | - | Bits | [Source: MAX31865 RTD-to-Digital Converter, p. 2] |
+| ADC full-scale input voltage, RTDIN+ - RTDIN- | - | - | - | REFIN+ - REFIN- | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 2] |
+| ADC common-mode input range | - | - | 0 | - | VBIAS | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Input leakage current | - | RTDIN+, RTDIN-, 0degC to +70degC, on-state | - | 2 | - | nA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Input leakage current | - | RTDIN+, RTDIN-, -40degC to +85degC, on-state | - | 5 | - | nA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Input leakage current | - | RTDIN+, RTDIN-, -40degC to 100degC, on-state | - | 14 | - | nA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Bias voltage | VBIAS | - | 1.95 | 2.00 | 2.06 | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Bias voltage output current | IOUT | - | 0.2 | - | 5.75 | mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Bias voltage load regulation | - | IOUT <= 5.75 mA | - | 30 | - | mV/mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Bias voltage startup time | - | Note 4 | - | - | 10 | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| ADC full-scale error | - | - | - | +/-1 | - | LSB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| ADC integral nonlinearity | - | Differential input, endpoint fit, 0.3 x VBIAS <= VREF <= VBIAS | - | +/-1 | - | LSB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| ADC offset error | - | - | -3 | - | +3 | LSB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Noise over Nyquist bandwidth | - | Input referred | - | 150 | - | uV RMS | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Common-mode rejection | - | - | - | 90 | - | dB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| 50/60 Hz noise rejection | - | Fundamental and harmonics | - | 82 | - | dB | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Temperature conversion time | tCONV | Continuous conversion, 60 Hz notch | - | 16.7 | 17.6 | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Temperature conversion time | tCONV | Single conversion, 60 Hz notch | - | 52 | 55 | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Temperature conversion time | tCONV | Single conversion, 50 Hz notch | - | 62.5 | 66 | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Temperature conversion time | tCONV | Continuous conversion, 50 Hz notch | - | 20 | 21 | ms | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Automatic fault detection cycle time | - | From CS high to cycle complete | - | 550 | 600 | us | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Power-supply rejection | - | - | - | 1 | - | LSB/V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Power-supply current | IDD Shutdown | Bias off, ADC off | - | 1.5 | 3 | mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Power-supply current | IDD | Bias on, active conversion | - | 2 | 3.5 | mA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Power-on reset voltage threshold | - | - | 2 | 2.27 | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Power-on reset voltage hysteresis | - | - | - | 120 | - | mV | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Input capacitance | CIN | Logic inputs | - | 6 | - | pF | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Input leakage current | IL | Logic inputs | -1 | - | +1 | uA | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Output high voltage | VOH | IOUT = -1.6 mA | VDVDD - 0.4 | - | - | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
+| Output low voltage | VOL | IOUT = 1.6 mA | - | - | 0.4 | V | [Source: MAX31865 RTD-to-Digital Converter, p. 3] |
 
 The ADC section states that a negative input voltage produces output code 0, and an input voltage greater than the reference voltage produces a full-scale output. [Source: MAX31865 RTD-to-Digital Converter, p. 11]
 
@@ -105,7 +105,7 @@ Conditions for the AC SPI table are `3.0 V <= VDD <= 3.6 V`, `TA = -40degC to +1
 | SCLK to CS hold | tCCH | Note 9 | 100 | - | - | ns | [Source: MAX31865 RTD-to-Digital Converter, p. 4] |
 | CS inactive time | tCWH | Note 9 | 400 | - | - | ns | [Source: MAX31865 RTD-to-Digital Converter, p. 4] |
 | CS to output high-Z | tCDZ | Notes 8, 9 | - | - | 40 | ns | [Source: MAX31865 RTD-to-Digital Converter, p. 4] |
-| Address 01h or 02h decoded to DRDY high | tDRDYH | After RTD register read access; Note 9 | - | - | 50 | ns | [Source: MAX31865 RTD-to-Digital Converter, p. 4] |
+| Address 01h or 02h decoded to DRDY high | tDRDYH | After RTD register read access, Note 9 | - | 50 | - | ns | [Source: MAX31865 RTD-to-Digital Converter, p. 4] |
 
 ## Electrical and Timing Notes
 

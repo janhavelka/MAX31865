@@ -45,7 +45,7 @@ Supplemental citations are kept in the topic files where those facts are used.
 |---|---|
 | `00_document_inventory.md` | PDF inventory; source authority; excluded non-PDF files; generated-file navigation; extraction coverage checklist; primary/supplementary-source policy. |
 | `01_chip_overview.md` | MAX31865 identity; applications; feature summary; functional blocks; supported sensor types; RTD conversion principle; Callendar-Van Dusen equation; RREF selection; temperature/resistance conversion rules; supplemental module-level context. |
-| `02_pinout_and_signals.md` | TQFN and SSOP pin configurations; complete pin-description table; exposed-pad requirement; supply/ground pins; SPI pins; DRDY behavior at pin level; 2-/3-/4-wire application-circuit connections; passive components shown in figures; pin-name ambiguities. |
+| `02_pinout_and_signals.md` | TQFN and SSOP pinouts, pin functions, exposed pad, power, SPI, DRDY, wiring diagrams, passive components and the SSOP pin 19 label. |
 | `03_electrical_and_timing.md` | Absolute maximum ratings; package thermal characteristics; recommended DC operating conditions; DC electrical characteristics; AC SPI timing table; timing notes; timing diagrams; typical operating-characteristic figures and their conditions. |
 | `04_protocol_commands_and_transactions.md` | SPI interface mode requirements; CPOL/CPHA behavior; read/write address-byte rules; register read/write address scheme; single-byte and multibyte transfer behavior; auto-increment/wrap behavior; invalid-address behavior; read-only write behavior; MAXREFDES42 IO-Link index transactions. |
 | `05_register_map.md` | Full documented eight-register map; addresses; write addresses; POR states; access; configuration register bit fields and side effects; RTD data register format; fault threshold register format; fault status register bit meanings; documented reserved/don't-care fields. |
@@ -78,7 +78,7 @@ The datasheet is treated as primary for chip-level electrical limits, timing, re
 | Default states and power-up behavior | Covered in `05_register_map.md` and `07_initialization_reset_and_operational_notes.md`. |
 | Initialization requirements | Covered as documented timing/sequencing facts in `07_initialization_reset_and_operational_notes.md`. |
 | Interrupt/status/event behavior | DRDY and latched fault status covered in `02_pinout_and_signals.md`, `05_register_map.md`, and `06_modes_interrupts_status_and_faults.md`; no interrupt controller beyond DRDY is documented in the PDFs. |
-| FIFO/buffer behavior | No FIFO or host-readable sample buffer behavior found in the PDFs; the precise missing fact is recorded in `08_variant_differences_and_open_questions.md`. |
+| FIFO/buffer behavior | Figure 9 shows successive results in the RTD register pair. No additional FIFO is documented. See `08_variant_differences_and_open_questions.md`. |
 | Calibration/trimming/configuration | Configuration bits and RTD conversion formulas covered in `05_register_map.md` and `07_initialization_reset_and_operational_notes.md`; no chip trimming registers found. |
 | Operating modes/power modes | Covered in `05_register_map.md`, `06_modes_interrupts_status_and_faults.md`, and `07_initialization_reset_and_operational_notes.md`. |
 | Clocks/oscillator requirements | SPI clock requirements covered in `03_electrical_and_timing.md` and `04_protocol_commands_and_transactions.md`; no external oscillator requirement found. |

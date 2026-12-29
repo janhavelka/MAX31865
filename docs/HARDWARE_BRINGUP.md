@@ -29,14 +29,18 @@ When reliable full-scale indication is required, the data sheet recommends a
 ## First communication
 
 Build `ex_bringup_s2` or `ex_bringup_s3`. Start at the example's 1 MHz,
-MSB-first SPI mode 1. With a logic analyzer verify:
+MSB-first SPI mode 1. Check the following on a logic analyzer.
 
-- CS is high while idle and has no setup glitch;
-- SCLK idles low and data changes/samples according to mode 1;
-- address bit D7 is clear for reads and set for writes;
-- each frame is contiguous under one CS-low interval;
-- CS rising commits one-shot/fault commands;
-- SCLK is at or below 5 MHz and setup/hold/inactive minima are met.
+- CS is high while idle and has no setup glitch.
+- SCLK idles low and data changes and sampling follow mode 1.
+- Address bit A7 is clear for reads and set for writes.
+- Each frame is contiguous under one CS-low interval.
+- SCLK is at or below 5 MHz and setup, hold and inactive minima are met.
+
+Use the rising CS edge of each CONFIG write as the timing reference for
+one-shot conversion and automatic fault detection. A CONFIG read showing
+D3:D2 clear only establishes that the cycle finished by that read. See
+the [data-sheet audit](DATASHEET_AUDIT.md#spi-audit).
 
 `begin()` writes and verifies the managed image. A following `probe()` is
 read-only and reports image consistency, not silicon identity. The device has no
@@ -66,10 +70,11 @@ all documented bits: high threshold, low threshold, REFIN high, REFIN low,
 RTDIN low, and over/undervoltage. Faults are latched and a fresh cycle clears
 old status first.
 
-Automatic fault detection is valid only when the external RC time constant is
-no more than 100 us. Otherwise use manual detection. On a logic analyzer,
-manual step 2 must occur only after two 100 us internal step-1 phases and at
-least five additional external RC time constants.
+The driver requires manual detection above 100 us external RC. On a logic
+analyzer, verify at least `200 us + 5 * RC` between the end of the manual
+step-1 frame and the start of step 2. The 200 us comes from the two delays
+in Figure 4. SPI edges alone cannot show when the internal FORCE- switch
+actually opened. Verify that D3:D2 return to zero after step 2.
 
 Threshold registers store a left-shifted 15-bit code; D0 of each threshold LSB
 is don't-care. Verify high/low behavior around both boundaries on real silicon

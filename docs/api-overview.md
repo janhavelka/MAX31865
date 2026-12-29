@@ -165,8 +165,9 @@ a single threshold-code edge without hardware verification.
 Validated raw access is Ready-only and intended for diagnostics. Raw CONFIG
 writes reject automatic conversion (D6), one-shot (D5), fault detection
 (D3:D2) and fault clear (D1). Use typed operations for those actions.
-`restoreWritableDefaults()` writes documented writable POR values and clears
-faults; it is not a silicon reset.
+`restoreWritableDefaults()` restores the defined writable fields to their
+power-on values and requests a fault clear. Threshold LSB D0 can differ
+from the power-on byte. A persistent voltage fault can reassert D2.
 
 Reading RTD addresses 01h/02h is the documented DRDY-high acknowledgement.
 Consequently, `dumpRegisters()` consumes a pending readiness indication and is

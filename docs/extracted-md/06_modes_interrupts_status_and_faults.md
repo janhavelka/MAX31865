@@ -38,11 +38,10 @@ DRDY is an active-low, push-pull, data-ready output. [Source: MAX31865 RTD-to-Di
 
 DRDY goes low when a new conversion result is available in the RTD Data Registers. [Source: MAX31865 RTD-to-Digital Converter, p. 19]
 
-When a read operation of the RTD Data Registers completes, DRDY returns high. [Source: MAX31865 RTD-to-Digital Converter, p. 19]
-
-Figure 9, `DRDY Operation`, shows conversions labeled n, n+1, and n+2, DRDY asserting low when RTD register contents are available, and an SPI read using an RTD data address followed by RTD data on SDO before DRDY returns high. [Source: MAX31865 RTD-to-Digital Converter, p. 19]
-
-The timing table specifies `tDRDYH`, `Address 01h or 02h Decoded to DRDY High`, as 50 ns after RTD register read access. This is recorded as a wording difference from the DRDY section's `read operation ... completes` phrasing in the open-questions file. [Source: MAX31865 RTD-to-Digital Converter, p. 4]
+Page 19 describes DRDY returning high on read completion. Figure 9 on the
+same page shows the rising edge as the address byte ends and RTD data
+begins. Page 4 gives a typical `tDRDYH` of 50 ns from decoding 01h or 02h.
+Reading either RTD byte can acknowledge DRDY (p. 8).
 
 No additional interrupt-controller registers, interrupt masks, or interrupt-clear commands beyond DRDY and the fault-status clear behavior were found in the provided PDFs; the register map lists no interrupt-control register. [Sources: MAX31865 RTD-to-Digital Converter, p. 8; MAX31865 RTD-to-Digital Converter, p. 13; MAX31865 RTD-to-Digital Converter, p. 14; MAX31865 RTD-to-Digital Converter, p. 15; MAX31865 RTD-to-Digital Converter, p. 16; MAX31865 RTD-to-Digital Converter, p. 19]
 
@@ -59,10 +58,12 @@ The MAX31865 detects faults in external RTD and 2-, 3-, or 4-wire cables. Some f
 | Detection class | Conditions checked | Status bits set | Source |
 |---|---|---|---|
 | Always active | Overvoltage greater than VDD or undervoltage less than GND1 on FORCE+, FORCE2, RTDIN+, RTDIN-, or FORCE-. | Fault Status D2 and RTD Data LSB D0; ADC halts updates while the voltage fault is detected. | [Source: MAX31865 RTD-to-Digital Converter, p. 11; MAX31865 RTD-to-Digital Converter, p. 12] |
-| Every ADC conversion | Greater-than-or-equal-to threshold high conversion result; less-than-or-equal-to threshold low conversion result. | Fault Status D7 for high threshold, D6 for low threshold, and RTD Data LSB D0. | [Sources: MAX31865 RTD-to-Digital Converter, p. 11; MAX31865 RTD-to-Digital Converter, p. 12; MAX31865 RTD-to-Digital Converter, p. 16] |
+| Every ADC conversion | The prose specifies a result at or above the high threshold or at or below the low threshold. | Fault Status D7 for high threshold, D6 for low threshold, and RTD Data LSB D0. | MAX31865, pp. 11, 16 |
 | Master-initiated fault-detection cycle | VREFIN- > 0.85 x VBIAS; VREFIN- < 0.85 x VBIAS when FORCE- switch is open; VRTDIN- < 0.85 x VBIAS when FORCE- switch is open. | Fault Status D5, D4, D3 respectively, and RTD Data LSB D0. | [Sources: MAX31865 RTD-to-Digital Converter, p. 11; MAX31865 RTD-to-Digital Converter, p. 12; MAX31865 RTD-to-Digital Converter, p. 14; MAX31865 RTD-to-Digital Converter, p. 16] |
 
-Threshold-comparison wording differs by section: body text says high/low threshold faults use `>=` and `<=`, while flowchart/fault-decoding wording uses `>` and `<`. The conflict is listed in `08_variant_differences_and_open_questions.md`. [Conflict: MAX31865 RTD-to-Digital Converter, p. 16 vs MAX31865 RTD-to-Digital Converter, p. 11; MAX31865 RTD-to-Digital Converter, p. 12; MAX31865 RTD-to-Digital Converter, p. 22; MAX31865 RTD-to-Digital Converter, p. 23]
+Figure 4 and Tables 10-12 use strict `>` and `<` (pp. 12, 22-23).
+The [source comparison](08_variant_differences_and_open_questions.md#cross-document-conflicts-and-ambiguities)
+leaves equality open for hardware verification.
 
 ## Input Protection and Overvoltage/Undervoltage Faults
 

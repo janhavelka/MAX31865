@@ -65,7 +65,7 @@ Each successful frame follows this order.
 1. Acquire the optional shared-bus arbiter.
 2. Assert CS and observe setup time.
 3. Transfer one contiguous frame of up to nine bytes.
-4. Observe hold time and deassert CS, committing any command on that edge.
+4. Observe hold time and deassert CS. This edge triggers a requested one-shot.
 5. Observe the CS-high inactive interval, then release any acquired lock.
 
 A CS-control failure can put the lifecycle in `Fault` because command framing
@@ -122,10 +122,12 @@ becomes eligible at 119 ms. The nominal cadence still advances to 128 ms.
 
 An acknowledged RTD read starts the guard even if it was immediate,
 faulted or too late to publish. A readiness check alone never consumes a
-result. The first observation of D2 counts elapsed periods up to the halt
-and freezes the overrun estimate. The first observation of D2 clear
-starts a full 56/67 ms wait, even if `readFaultStatus()` sees the clear
-before the next poll. Later clear readings leave that deadline unchanged.
+result. On first observing D2, the driver counts nominal periods through
+the status read and freezes the overrun estimate. The actual halt may
+have begun earlier. ADC updates can resume while D2 stays latched.
+If the driver then observes D2 clear, even through `readFaultStatus()`,
+it starts a full 56/67 ms wait. Later clear readings leave that deadline
+unchanged. To explicitly clear the latch, stop acquisition first.
 `tick()` only advances local bookkeeping. Service elapsed timing at least
 once per signed half-range (intervals below 2^31 ms). Conservative waits
 can skip conversions. Applications own buffering and DRDY edge capture.

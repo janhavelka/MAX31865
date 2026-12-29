@@ -92,18 +92,19 @@ The datasheet notes that D0 (`Fault`) is assumed to be 0 for this table. [Source
 | 0.75 | `1100 0000` | `0000 0000b` | C0h | 00h | 24,576 | [Source: MAX31865 RTD-to-Digital Converter, p. 15] |
 | 0.999 | `1111 1111` | `1111 1110b` | FFh | FEh | 32,767 | [Source: MAX31865 RTD-to-Digital Converter, p. 15] |
 
+The ratios above reproduce Table 5. Its last label has limited precision.
+The conversion equation on p. 19 gives `32767 / 32768` (about 0.9999695)
+for the maximum code.
+
 ## Fault Threshold Registers (03h-06h)
 
 The High Fault Threshold and Low Fault Threshold registers select trip thresholds for RTD fault detection. RTD conversion results are compared with these registers to generate Fault Status register bits D7 and D6. [Source: MAX31865 RTD-to-Digital Converter, p. 16]
 
 The RTD Data Registers, High Fault Threshold Registers, and Low Fault Threshold Registers all have the same format. [Source: MAX31865 RTD-to-Digital Converter, p. 16]
 
-The threshold body text uses inclusive comparisons: RTD High is set when the
-RTD value is greater than or equal to the high threshold, and RTD Low is set
-when the RTD value is less than or equal to the low threshold. Other fault-flow
-wording uses strict `>` and `<`; this conflict is listed in
-`08_variant_differences_and_open_questions.md`. [Conflict: MAX31865 datasheet,
-p. 16 vs pp. 11-12, 22-23]
+The text on pp. 11 and 16 includes equality at both thresholds. Figure 4
+and Tables 10-12 use strict comparisons (pp. 12, 22-23). See the
+[threshold comparison review](08_variant_differences_and_open_questions.md#cross-document-conflicts-and-ambiguities).
 
 POR value for the High Fault Threshold register is `FFFFh`; POR value for the Low Fault Threshold register is `0000h`. [Source: MAX31865 RTD-to-Digital Converter, p. 16]
 
