@@ -131,8 +131,6 @@ struct JobState
     uint32_t operationTimeoutMs;
     uint32_t nextDueMs;
     uint32_t startedMs;
-    bool ownsContinuous;
-    bool hasFirstFailure;
     MAX31865Status firstFailure;
 };
 
@@ -143,7 +141,6 @@ uint32_t gCommandId = 0U;
 JobState gJob{};
 uint32_t gOperationTimeoutMs = 250U;
 bool gDispatchActive = false;
-bool gDispatchOk = true;
 bool gDispatchResultEmitted = false;
 MAX31865Status gDispatchStatus = MAX31865Status::Ok();
 
@@ -289,13 +286,9 @@ bool reportStatusForCommand(
     if (gDispatchActive && commandId == gCommandId)
     {
         gDispatchResultEmitted = true;
-        if (!status.ok())
+        if (!status.ok() && gDispatchStatus.ok())
         {
-            gDispatchOk = false;
-            if (gDispatchStatus.ok())
-            {
-                gDispatchStatus = status;
-            }
+            gDispatchStatus = status;
         }
     }
     if (gFormat == OutputFormat::Machine)
@@ -669,7 +662,7 @@ MAX31865Status finishJob(const char *reason)
     MAX31865Status cleanup = MAX31865Status::Ok();
     const MAX31865State deviceState = gContext.device->state();
     if (deviceState != MAX31865State::Uninitialized &&
-        (completed.ownsContinuous || deviceState != MAX31865State::Ready))
+        (completed.kind == JobKind::Stream || deviceState != MAX31865State::Ready))
     {
         const uint32_t minimumOneShotCleanupMs =
             gContext.device->singleConversionTimeMs() + 2U;
@@ -702,7 +695,7 @@ MAX31865Status finishJob(const char *reason)
     const bool targetReached = completed.kind == JobKind::Stream
         ? completed.successes >= completed.target
         : completed.attempts >= completed.target;
-    if (completed.hasFirstFailure)
+    if (!completed.firstFailure.ok())
     {
         (void)reportStatusForCommand(
             "job_first_failure", completed.firstFailure, completed.commandId);
@@ -780,17 +773,6 @@ namespace
 uint32_t operationTimeout()
 {
     return gOperationTimeoutMs;
-}
-
-bool parseOptionalTimeout(
-    size_t argc,
-    char *const argv[],
-    size_t valueIndex,
-    uint32_t &timeoutMs)
-{
-    timeoutMs = operationTimeout();
-    return argc <= valueIndex ||
-           parseUnsigned(argv[valueIndex], 1U, INT32_MAX, timeoutMs);
 }
 
 void printVersion()
@@ -961,9 +943,8 @@ void recordJobResult(
         return;
     }
     saturatingIncrement(gJob.failures);
-    if (!gJob.hasFirstFailure)
+    if (gJob.firstFailure.ok())
     {
-        gJob.hasFirstFailure = true;
         gJob.firstFailure = status;
     }
     if ((sample.flags & MAX31865_SAMPLE_FLAG_FRAME_VALID) != 0U)
@@ -1720,8 +1701,8 @@ void dispatch(size_t argc, char *const argv[])
     }
     if (strcmp(command, "wait") == 0 && (argc == 1U || argc == 2U))
     {
-        uint32_t timeoutMs = 0U;
-        if (!parseOptionalTimeout(argc, argv, 1U, timeoutMs))
+        uint32_t timeoutMs = operationTimeout();
+        if (argc == 2U && !parseUnsigned(argv[1], 1U, INT32_MAX, timeoutMs))
         {
             reject("timeout must be 1..INT32_MAX milliseconds");
             return;
@@ -1774,7 +1755,6 @@ void dispatch(size_t argc, char *const argv[])
             return;
         }
         startJob(JobKind::Stream, count, intervalMs);
-        gJob.ownsContinuous = true;
         return;
     }
     if (strcmp(command, "stress") == 0 && argc == 3U)
@@ -1873,7 +1853,6 @@ uint32_t beginCommandFrame(const char *command, uint32_t &startedMs)
     const uint32_t commandId = gCommandId;
     startedMs = nowMs();
     gDispatchActive = true;
-    gDispatchOk = true;
     gDispatchResultEmitted = false;
     gDispatchStatus = MAX31865Status::Ok();
     emitf(
@@ -1893,12 +1872,11 @@ void endCommandFrame(
         (void)reportStatusForCommand(command, gDispatchStatus, commandId);
     }
     const MAX31865Status terminal = gDispatchStatus;
-    const bool terminalOk = gDispatchOk;
     gDispatchActive = false;
     emitf(
         "COMMAND_END id=%lu ok=%u code=%u name=%s detail=%ld elapsed_ms=%lu\n",
         static_cast<unsigned long>(commandId),
-        terminalOk ? 1U : 0U,
+        terminal.ok() ? 1U : 0U,
         static_cast<unsigned>(terminal.code),
         max31865ErrorName(terminal.code),
         static_cast<long>(terminal.detail),

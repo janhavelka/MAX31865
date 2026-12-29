@@ -42,6 +42,8 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- The timing check now catches a missing callback even when the other
+  expected timing calls are still present in the same file.
 - All six Arduino examples check SPI startup before binding. If it fails,
   the diagnostic CLI remains available for local inspection.
 - The ESP32-S2/S3 adapter registers CS before preloading it high and
@@ -71,6 +73,8 @@ publication is explicitly authorized.
   operations unsupported by the device.
 - Redundant private register storage and conversion state. Rebuild consumers
   with matching headers and sources after the driver layout change.
+- Duplicate deadline and fault-cycle cleanup paths, redundant CLI flags
+  and test-model state, and unused Arduino stub functions.
 - Obsolete FreeRTOS test stubs, the separate Unity test entry point and
   completed work instructions. The [audit index](https://github.com/janhavelka/MAX31865/blob/main/docs/README.md#audit-findings)
   retains the integration decisions and outstanding hardware requirements.

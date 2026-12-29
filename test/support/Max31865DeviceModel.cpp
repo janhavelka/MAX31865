@@ -1,6 +1,5 @@
 #include "support/Max31865DeviceModel.h"
 
-#include <limits.h>
 #include <string.h>
 
 namespace max31865_test {
@@ -61,8 +60,6 @@ void Max31865DeviceModel::powerOnReset()
     _continuous = false;
     _oneShot = false;
     _conversionDueUs = 0U;
-    _faultCyclePending = false;
-    _faultCycle = MAX31865FaultCycle::None;
     _faultCyclePhase = FaultCyclePhase::None;
     _faultCycleDueUs = 0U;
     _faultInputs = 0U;
@@ -326,7 +323,8 @@ void Max31865DeviceModel::updateTimeDependentState()
 {
     for (uint8_t transition = 0U;
          transition < kMaximumFaultPhaseTransitions &&
-             _faultCyclePending && _timeUs >= _faultCycleDueUs;
+             _faultCyclePhase != FaultCyclePhase::None &&
+             _timeUs >= _faultCycleDueUs;
          ++transition) {
         advanceFaultCyclePhase();
     }
@@ -424,28 +422,19 @@ void Max31865DeviceModel::applyPendingConfig()
     }
 
     if (faultCommandPresent && !commandConflict) {
-        const bool continuingManual =
-            _faultCycle == MAX31865FaultCycle::ManualStep1;
         committed = static_cast<uint8_t>(committed | faultCommand);
-        // A standalone 11 command runs the complete automatic sequence; it is
-        // manual step 2 only when the persistent step-1 state was observed.
-        _faultCycle =
-            faultCommand == max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_2 &&
-                !continuingManual
-            ? MAX31865FaultCycle::Automatic
-            : static_cast<MAX31865FaultCycle>(faultCommand);
-        _faultCyclePending = true;
-        if (_faultCycle == MAX31865FaultCycle::Automatic) {
-            _faultCyclePhase = FaultCyclePhase::AutomaticRefinHigh;
-        } else if (_faultCycle == MAX31865FaultCycle::ManualStep1) {
+        if (faultCommand == max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_1) {
             _faultCyclePhase = FaultCyclePhase::ManualRefinHigh;
-        } else {
+        } else if (faultCommand == max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_2 &&
+                   activeFaultCommand == max31865_cmd::CONFIG_FAULT_CYCLE_MANUAL_1) {
             _faultCyclePhase = FaultCyclePhase::ManualRefinLow;
+        } else {
+            // A standalone 11 runs the same sequence as automatic command 01.
+            _faultCyclePhase = FaultCyclePhase::AutomaticRefinHigh;
         }
         _faultCycleDueUs = _timeUs + static_cast<uint64_t>(
             max31865_cmd::MANUAL_FAULT_PHASE_US);
-    } else if (_faultCyclePending ||
-               _faultCycle == MAX31865FaultCycle::ManualStep1) {
+    } else {
         // Writing 00 is "no action". In particular, manual step 1 leaves
         // FORCE- open and D3:D2=10 until the host explicitly writes step 2.
         committed = static_cast<uint8_t>(
@@ -475,24 +464,25 @@ void Max31865DeviceModel::startContinuous()
 
 void Max31865DeviceModel::completeOneConversion()
 {
-    ModelSample sample = _lastSample;
-    static_cast<void>(popSample(sample));
-
-    uint8_t faults = static_cast<uint8_t>(
-        sample.faultStatus |
-        (_faultInputs & max31865_cmd::FAULT_OVER_UNDER_VOLTAGE));
+    if (_sampleCount != 0U) {
+        _lastSample = _samples[_sampleHead];
+        _sampleHead = (_sampleHead + 1U) % MODEL_SAMPLE_CAPACITY;
+        --_sampleCount;
+    }
+    // With no new input the next conversion samples the same resistance.
+    const uint16_t code = _lastSample.code;
+    uint8_t faults = _lastSample.faultStatus;
     const uint16_t low = thresholdCode(max31865_cmd::REG_LOW_FAULT_MSB);
     const uint16_t high = thresholdCode(max31865_cmd::REG_HIGH_FAULT_MSB);
-    if (sample.code <= low) {
+    if (code <= low) {
         faults = static_cast<uint8_t>(
             faults | max31865_cmd::FAULT_LOW_THRESHOLD);
     }
-    if (sample.code >= high) {
+    if (code >= high) {
         faults = static_cast<uint8_t>(
             faults | max31865_cmd::FAULT_HIGH_THRESHOLD);
     }
-    setReadySample(sample.code, faults);
-    _lastSample = sample;
+    setReadySample(code, faults);
     _conversionCount = saturatingAdd(_conversionCount, 1U);
 }
 
@@ -509,8 +499,6 @@ void Max31865DeviceModel::latchFaultInputs(uint8_t mask)
 
 void Max31865DeviceModel::finishFaultCycle()
 {
-    _faultCyclePending = false;
-    _faultCycle = MAX31865FaultCycle::None;
     _faultCyclePhase = FaultCyclePhase::None;
     _registers[max31865_cmd::REG_CONFIG] = static_cast<uint8_t>(
         _registers[max31865_cmd::REG_CONFIG] &
@@ -548,7 +536,6 @@ void Max31865DeviceModel::advanceFaultCyclePhase()
             _faultCycleDueUs += max31865_cmd::MANUAL_FAULT_PHASE_US;
             break;
         case FaultCyclePhase::ManualForceOpen:
-            _faultCyclePending = false;
             _faultCyclePhase = FaultCyclePhase::None;
             break;
         case FaultCyclePhase::ManualRefinLow:
@@ -561,8 +548,6 @@ void Max31865DeviceModel::advanceFaultCyclePhase()
             finishFaultCycle();
             break;
         case FaultCyclePhase::None:
-        default:
-            _faultCyclePending = false;
             break;
     }
 }
@@ -597,17 +582,6 @@ void Max31865DeviceModel::acknowledgeRtdRead()
     _rtdReadAcknowledgeCount = saturatingAdd(
         _rtdReadAcknowledgeCount,
         1U);
-}
-
-bool Max31865DeviceModel::popSample(ModelSample &sample)
-{
-    if (_sampleCount == 0U) {
-        return false;
-    }
-    sample = _samples[_sampleHead];
-    _sampleHead = (_sampleHead + 1U) % MODEL_SAMPLE_CAPACITY;
-    --_sampleCount;
-    return true;
 }
 
 uint16_t Max31865DeviceModel::thresholdCode(uint8_t msbAddress) const

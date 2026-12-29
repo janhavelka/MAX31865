@@ -412,15 +412,14 @@ bool finiteFloat(float value)
     return isfinite(static_cast<double>(value)) != 0;
 }
 
-uint32_t biasSettleUsFor(const MAX31865RtdConfig &config)
+uint64_t biasSettleUsFor(const MAX31865RtdConfig &config)
 {
     const uint64_t scaled =
         (static_cast<uint64_t>(config.inputFilterTimeConstantUs) *
              max31865_cmd::BIAS_SETTLE_MULTIPLIER_NUMERATOR +
          max31865_cmd::BIAS_SETTLE_MULTIPLIER_DENOMINATOR - 1U) /
         max31865_cmd::BIAS_SETTLE_MULTIPLIER_DENOMINATOR;
-    const uint64_t total = scaled + max31865_cmd::BIAS_SETTLE_EXTRA_US;
-    return total > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(total);
+    return scaled + max31865_cmd::BIAS_SETTLE_EXTRA_US;
 }
 
 uint32_t postFaultSettleUsFor(const MAX31865RtdConfig &config)
@@ -464,10 +463,8 @@ MAX31865DeviceConfig max31865DefaultDeviceConfig()
 MAX31865BeginConfig max31865DefaultBeginConfig()
 {
     MAX31865BeginConfig config{};
-    config.transport = MAX31865Transport{};
     config.initialDeviceConfig = max31865DefaultDeviceConfig();
     config.rtd = max31865DefaultRtdConfig();
-    config.powerReadyDelayMs = 0U;
     config.defaultOperationTimeoutMs = kDefaultOperationTimeoutMs;
     config.offlineThreshold = kDefaultOfflineThreshold;
     return config;
@@ -646,10 +643,7 @@ MAX31865Status MAX31865::validateRtdConfig(
             "RTD curve is not monotonic over the complete domain");
     }
 
-    const uint64_t biasDelay =
-        (static_cast<uint64_t>(config.inputFilterTimeConstantUs) * 21U + 1U) /
-            2U +
-        max31865_cmd::BIAS_SETTLE_EXTRA_US;
+    const uint64_t biasDelay = biasSettleUsFor(config);
     const uint64_t manualDelay =
         static_cast<uint64_t>(config.inputFilterTimeConstantUs) *
             max31865_cmd::MANUAL_FAULT_SETTLE_MULTIPLIER +
@@ -751,17 +745,36 @@ MAX31865Status MAX31865::requireOperational() const
 
 MAX31865OperationContext MAX31865::makeOperation(uint32_t timeoutMs) const
 {
-    return MAX31865OperationContext{
-        _transport.nowMs != nullptr ? _transport.nowMs(_transport.user) : 0U,
-        timeoutMs,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false};
+    MAX31865OperationContext operation{};
+    operation.startMs =
+        _transport.nowMs != nullptr ? _transport.nowMs(_transport.user) : 0U;
+    operation.timeoutMs = timeoutMs;
+    return operation;
+}
+
+MAX31865OperationContext MAX31865::beginCleanup(
+    MAX31865OperationContext &operation,
+    MAX31865Status &primary) const
+{
+    // Keep the original deadline and start with no frame observations.
+    // After expiry only immediate safety frames are allowed. Record that
+    // timeout even if an earlier error takes precedence.
+    MAX31865OperationContext cleanup{};
+    cleanup.startMs = operation.startMs;
+    if (deadlineExpired(operation))
+    {
+        const MAX31865Status timeout =
+            timeoutStatus(MAX31865Error::OperationTimeout, operation);
+        if (primary.ok())
+        {
+            primary = timeout;
+        }
+    }
+    else
+    {
+        cleanup.timeoutMs = operation.timeoutMs;
+    }
+    return cleanup;
 }
 
 bool MAX31865::deadlineExpired(
@@ -808,7 +821,7 @@ MAX31865Status MAX31865::sleepWithinDeadline(
     const uint32_t requiredMs = delayUs / 1000U +
         ((delayUs % 1000U) == 0U ? 0U : 1U);
     const uint32_t remaining = deadlineRemainingMs(operation);
-    if (operation.timeoutMs == 0U || requiredMs >= remaining)
+    if (requiredMs >= remaining)
     {
         return timeoutStatus(timeoutCode, operation);
     }
@@ -959,7 +972,6 @@ MAX31865Status MAX31865::openSession(
     MAX31865BusSession &session,
     MAX31865OperationContext &operation)
 {
-    session = MAX31865BusSession{false, false};
     if (deadlineExpired(operation))
     {
         return timeoutStatus(MAX31865Error::OperationTimeout, operation);
@@ -1125,7 +1137,6 @@ MAX31865Status MAX31865::closeSession(
     if (session.locked)
     {
         _transport.unlockBus(_transport.user);
-        session.locked = false;
         if (deadlineExpired(operation))
         {
             if (status.code == MAX31865Error::ChipSelectFailed)
@@ -2041,9 +2052,6 @@ MAX31865Status MAX31865::applyConfiguration(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = applyConfigurationInternal(config, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -3023,27 +3031,10 @@ MAX31865Status MAX31865::stopInternal(
 }
 
 MAX31865Status MAX31865::restoreIdleAfterPrimaryFailure(
-    const MAX31865Status &primary,
+    MAX31865Status primary,
     MAX31865OperationContext &operation)
 {
-    // Normal cleanup remains inside the caller's one whole-operation budget.
-    // Once that budget has expired, perform only one finite no-wait safety
-    // attempt: fixed frames are still allowed, but no callback-owned wait or
-    // retry receives a second deadline.
-    const bool cleanupAfterDeadline = deadlineExpired(operation);
-    if (cleanupAfterDeadline)
-    {
-        (void)timeoutStatus(MAX31865Error::OperationTimeout, operation);
-    }
-    MAX31865OperationContext cleanupOperation = operation;
-    if (cleanupAfterDeadline)
-    {
-        cleanupOperation.timeoutMs = 0U;
-    }
-    cleanupOperation.lastTransferAttempted = false;
-    cleanupOperation.lastTransferApplied = false;
-    cleanupOperation.lastFrameCommitted = false;
-    cleanupOperation.lastDeassertUnknown = false;
+    MAX31865OperationContext cleanupOperation = beginCleanup(operation, primary);
     const MAX31865Status cleanup = stopInternal(cleanupOperation);
     mergeTimeoutObservations(operation, cleanupOperation);
     if (!cleanup.ok())
@@ -3061,30 +3052,8 @@ MAX31865Status MAX31865::restoreIdleAfterConsumedOneShot(
     const MAX31865Status &primary,
     MAX31865OperationContext &operation)
 {
-    const bool cleanupAfterDeadline = deadlineExpired(operation);
     MAX31865Status result = primary;
-    if (cleanupAfterDeadline)
-    {
-        if (result.ok())
-        {
-            result = timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        else
-        {
-            (void)timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-    }
-    MAX31865OperationContext cleanupOperation = operation;
-    if (cleanupAfterDeadline)
-    {
-        cleanupOperation.timeoutMs = 0U;
-    }
-    cleanupOperation.lastTransferAttempted = false;
-    cleanupOperation.lastTransferApplied = false;
-    cleanupOperation.lastFrameCommitted = false;
-    cleanupOperation.lastDeassertUnknown = false;
+    MAX31865OperationContext cleanupOperation = beginCleanup(operation, result);
     const MAX31865Status cleanup = stopInternal(cleanupOperation);
     mergeTimeoutObservations(operation, cleanupOperation);
     if (cleanup.ok())
@@ -3128,9 +3097,6 @@ MAX31865Status MAX31865::startContinuous(uint32_t timeoutMs)
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = startContinuousInternal(operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -3147,9 +3113,6 @@ MAX31865Status MAX31865::triggerSingleConversion(uint32_t timeoutMs)
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = triggerSingleInternal(operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -3166,9 +3129,6 @@ MAX31865Status MAX31865::stop(uint32_t timeoutMs)
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = stopInternal(operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -3663,12 +3623,51 @@ MAX31865Status MAX31865::clearFaults(uint32_t timeoutMs)
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = clearFaultsInternal(operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
+}
+
+MAX31865Status MAX31865::restoreAfterFaultCycle(
+    MAX31865Status primary,
+    MAX31865OperationContext &operation,
+    const char *failureMessage)
+{
+    // A pending manual step 1 still requires its full FORCE- settling wait.
+    // If no budget remains, leave it in Fault for explicit recovery.
+    MAX31865OperationContext cleanupOperation = beginCleanup(operation, primary);
+    MAX31865Status cleanup =
+        resolveFaultCycleInternal(cleanupOperation);
+    if (cleanup.ok())
+    {
+        cleanup = writeRuntimeConfig(
+            _desiredConfig.biasEnabled, false, 0U, cleanupOperation);
+    }
+    if (cleanup.ok() && _desiredConfig.biasEnabled)
+    {
+        cleanup = sleepWithinDeadline(
+            postFaultSettleUsFor(_rtdConfig),
+            cleanupOperation,
+            MAX31865Error::OperationTimeout);
+    }
+    if (cleanup.ok())
+    {
+        cleanup = verifyDesiredImage(cleanupOperation);
+    }
+    mergeTimeoutObservations(operation, cleanupOperation);
+    if (cleanup.ok())
+    {
+        _state = MAX31865State::Ready;
+        disarmConversion();
+        return primary;
+    }
+    enterFault();
+    return primary.ok()
+        ? cleanup
+        : MAX31865Status::Error(
+              MAX31865Error::RestoreFailed,
+              failureMessage,
+              combinedFailureDetail(primary.code, cleanup.code));
 }
 
 MAX31865Status MAX31865::runAutomaticFaultDetection(
@@ -3739,69 +3738,8 @@ MAX31865Status MAX31865::runAutomaticFaultDetection(
 
     if (sequenceEntered)
     {
-        // Once a transient CONFIG command may have committed, make one
-        // immediate safety-restoration attempt even when the caller's primary
-        // budget has just expired. Timeout zero is the transport's no-wait
-        // sentinel: fixed frames remain possible, but fault-cycle sleeps and
-        // callback-owned waiting do not receive a second deadline.
-        const bool cleanupAfterDeadline = deadlineExpired(operation);
-        if (cleanupAfterDeadline && status.ok())
-        {
-            status = timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        else if (cleanupAfterDeadline)
-        {
-            // Preserve an already-meaningful primary result while retaining
-            // the fact that the composite operation crossed its deadline.
-            (void)timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        MAX31865OperationContext cleanupOperation = operation;
-        if (cleanupAfterDeadline)
-        {
-            cleanupOperation.timeoutMs = 0U;
-        }
-        cleanupOperation.lastTransferAttempted = false;
-        cleanupOperation.lastTransferApplied = false;
-        cleanupOperation.lastFrameCommitted = false;
-        cleanupOperation.lastDeassertUnknown = false;
-
-        MAX31865Status cleanup =
-            resolveFaultCycleInternal(cleanupOperation);
-        if (cleanup.ok())
-        {
-            cleanup = writeRuntimeConfig(
-                _desiredConfig.biasEnabled, false, 0U, cleanupOperation);
-        }
-        if (cleanup.ok() && _desiredConfig.biasEnabled)
-        {
-            cleanup = sleepWithinDeadline(
-                postFaultSettleUsFor(_rtdConfig),
-                cleanupOperation,
-                MAX31865Error::OperationTimeout);
-        }
-        if (cleanup.ok())
-        {
-            cleanup = verifyDesiredImage(cleanupOperation);
-        }
-        mergeTimeoutObservations(operation, cleanupOperation);
-        if (cleanup.ok())
-        {
-            _state = MAX31865State::Ready;
-            disarmConversion();
-        }
-        else
-        {
-            enterFault();
-            const MAX31865Error primaryCode = status.code;
-            status = status.ok()
-                ? cleanup
-                : MAX31865Status::Error(
-                      MAX31865Error::RestoreFailed,
-                      "fault cycle and configuration restore both failed",
-                      combinedFailureDetail(primaryCode, cleanup.code));
-        }
+        status = restoreAfterFaultCycle(
+            status, operation, "fault cycle and configuration restore both failed");
     }
     if (status.ok() || status.code == MAX31865Error::DeviceFault)
     {
@@ -3894,66 +3832,8 @@ MAX31865Status MAX31865::runManualFaultDetection(
 
     if (sequenceEntered)
     {
-        // See the automatic path above. In particular, an observed manual
-        // step-1 state is not advanced under this no-wait cleanup context:
-        // resolveFaultCycleInternal() reports the missing mandatory settling
-        // budget and recover(timeout) later completes FORCE- safely.
-        const bool cleanupAfterDeadline = deadlineExpired(operation);
-        if (cleanupAfterDeadline && status.ok())
-        {
-            status = timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        else if (cleanupAfterDeadline)
-        {
-            (void)timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        MAX31865OperationContext cleanupOperation = operation;
-        if (cleanupAfterDeadline)
-        {
-            cleanupOperation.timeoutMs = 0U;
-        }
-        cleanupOperation.lastTransferAttempted = false;
-        cleanupOperation.lastTransferApplied = false;
-        cleanupOperation.lastFrameCommitted = false;
-        cleanupOperation.lastDeassertUnknown = false;
-
-        MAX31865Status cleanup =
-            resolveFaultCycleInternal(cleanupOperation);
-        if (cleanup.ok())
-        {
-            cleanup = writeRuntimeConfig(
-                _desiredConfig.biasEnabled, false, 0U, cleanupOperation);
-        }
-        if (cleanup.ok() && _desiredConfig.biasEnabled)
-        {
-            cleanup = sleepWithinDeadline(
-                postFaultSettleUsFor(_rtdConfig),
-                cleanupOperation,
-                MAX31865Error::OperationTimeout);
-        }
-        if (cleanup.ok())
-        {
-            cleanup = verifyDesiredImage(cleanupOperation);
-        }
-        mergeTimeoutObservations(operation, cleanupOperation);
-        if (cleanup.ok())
-        {
-            _state = MAX31865State::Ready;
-            disarmConversion();
-        }
-        else
-        {
-            enterFault();
-            const MAX31865Error primaryCode = status.code;
-            status = status.ok()
-                ? cleanup
-                : MAX31865Status::Error(
-                      MAX31865Error::RestoreFailed,
-                      "manual fault cycle and restore both failed",
-                      combinedFailureDetail(primaryCode, cleanup.code));
-        }
+        status = restoreAfterFaultCycle(
+            status, operation, "manual fault cycle and restore both failed");
     }
     if (status.ok() || status.code == MAX31865Error::DeviceFault)
     {
@@ -4049,9 +3929,6 @@ MAX31865Status MAX31865::setFaultThresholdsResistance(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = applyConfigurationInternal(candidate, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -4151,9 +4028,6 @@ MAX31865Status MAX31865::setFaultThresholdsTemperature(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = applyConfigurationInternal(candidate, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -4318,9 +4192,6 @@ MAX31865Status MAX31865::readRegister(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = readRegistersInternal(address, &out, 1U, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -4353,9 +4224,6 @@ MAX31865Status MAX31865::readRegisters(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = readRegistersInternal(startAddress, out, length, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -4380,9 +4248,6 @@ MAX31865Status MAX31865::writeRegister(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = applyConfigurationInternal(candidate, operation);
     }
     return finishOperation(status, trackingFor(status, true), operation);
@@ -4408,9 +4273,6 @@ MAX31865Status MAX31865::writeRegisterVerified(
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = applyConfigurationInternal(candidate, operation);
     }
     uint8_t observed = 0U;
@@ -4496,9 +4358,6 @@ MAX31865Status MAX31865::restoreWritableDefaults(uint32_t timeoutMs)
     if (status.ok())
     {
         operation = makeOperation(timeoutMs);
-    }
-    if (status.ok())
-    {
         status = applyConfigurationInternal(
             max31865DefaultDeviceConfig(), operation);
     }
@@ -4562,29 +4421,7 @@ MAX31865Status MAX31865::registerReadbackTest(
     // The test pattern is the only write attempted before cleanup.
     if (operation.anyWriteMayHaveApplied)
     {
-        // The saved threshold byte is application state. Restore it with one
-        // immediate/no-wait cleanup attempt after deadline expiry rather than
-        // silently skipping every cleanup frame on the expired primary context.
-        const bool cleanupAfterDeadline = deadlineExpired(operation);
-        if (cleanupAfterDeadline && status.ok())
-        {
-            status = timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        else if (cleanupAfterDeadline)
-        {
-            (void)timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
-        MAX31865OperationContext cleanupOperation = operation;
-        if (cleanupAfterDeadline)
-        {
-            cleanupOperation.timeoutMs = 0U;
-        }
-        cleanupOperation.lastTransferAttempted = false;
-        cleanupOperation.lastTransferApplied = false;
-        cleanupOperation.lastFrameCommitted = false;
-        cleanupOperation.lastDeassertUnknown = false;
+        MAX31865OperationContext cleanupOperation = beginCleanup(operation, status);
         cleanup = writeRegistersInternal(
             max31865_cmd::REG_LOW_FAULT_LSB,
             &saved,
@@ -4897,7 +4734,8 @@ uint32_t MAX31865::continuousConversionTimeMs() const
 
 uint32_t MAX31865::biasSettleTimeUs() const
 {
-    return biasSettleUsFor(_rtdConfig);
+    const uint64_t total = biasSettleUsFor(_rtdConfig);
+    return total > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(total);
 }
 
 MAX31865FaultStatus MAX31865::decodeFaultStatus(uint8_t raw)

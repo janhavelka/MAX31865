@@ -62,16 +62,15 @@ MAX31865Status validatePins(const MAX31865Pins &pins)
         {
             return invalidPin("invalid negative Arduino pin", values[index]);
         }
-        if ((values[index] != MAX31865_PIN_UNUSED) &&
-            !isInputCapable(values[index]))
+        if (values[index] == MAX31865_PIN_UNUSED)
+        {
+            continue;
+        }
+        if (!isInputCapable(values[index]))
         {
             return invalidPin(
                 "Arduino pin is outside target GPIO range",
                 values[index]);
-        }
-        if (values[index] == MAX31865_PIN_UNUSED)
-        {
-            continue;
         }
         for (size_t other = index + 1U;
              other < (sizeof(values) / sizeof(values[0]));

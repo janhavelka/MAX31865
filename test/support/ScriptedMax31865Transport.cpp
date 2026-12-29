@@ -39,14 +39,12 @@ Max31865DeviceModel &ScriptedMax31865Transport::device()
 
 void ScriptedMax31865Transport::resetLog()
 {
-    memset(_events, 0, sizeof(_events));
     memset(_matchingCounts, 0, sizeof(_matchingCounts));
     _eventCount = 0U;
 }
 
 void ScriptedMax31865Transport::clearFailures()
 {
-    memset(_failures, 0, sizeof(_failures));
     _failureCount = 0U;
 }
 

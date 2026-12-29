@@ -2,7 +2,6 @@
 #include "support/TestHarness.h"
 
 #include <limits>
-#include <string.h>
 
 using namespace max31865_test;
 

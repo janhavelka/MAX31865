@@ -2,7 +2,6 @@
 #include "support/ScriptedMax31865Transport.h"
 #include "support/TestHarness.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 using namespace max31865_test;

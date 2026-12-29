@@ -2,7 +2,6 @@
 #include "support/ScriptedMax31865Transport.h"
 #include "support/TestHarness.h"
 
-#include <climits>
 #include <atomic>
 #include <chrono>
 #include <mutex>

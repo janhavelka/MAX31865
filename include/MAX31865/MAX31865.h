@@ -413,6 +413,9 @@ private:
     MAX31865Status requireOperational() const;
 
     MAX31865OperationContext makeOperation(uint32_t timeoutMs) const;
+    MAX31865OperationContext beginCleanup(
+        MAX31865OperationContext &operation,
+        MAX31865Status &primary) const;
     uint32_t deadlineRemainingMs(const MAX31865OperationContext &operation) const;
     bool deadlineExpired(const MAX31865OperationContext &operation) const;
     MAX31865Status sleepWithinDeadline(
@@ -476,6 +479,10 @@ private:
         MAX31865OperationContext &operation);
     MAX31865Status waitForFaultCycle(
         MAX31865OperationContext &operation);
+    MAX31865Status restoreAfterFaultCycle(
+        MAX31865Status primary,
+        MAX31865OperationContext &operation,
+        const char *failureMessage);
     MAX31865Status resolveFaultCycleInternal(
         MAX31865OperationContext &operation);
     MAX31865Status flushRtdReadyState(MAX31865OperationContext &operation);
@@ -487,7 +494,7 @@ private:
     MAX31865Status triggerSingleInternal(MAX31865OperationContext &operation);
     MAX31865Status stopInternal(MAX31865OperationContext &operation);
     MAX31865Status restoreIdleAfterPrimaryFailure(
-        const MAX31865Status &primary,
+        MAX31865Status primary,
         MAX31865OperationContext &operation);
     MAX31865Status restoreIdleAfterConsumedOneShot(
         const MAX31865Status &primary,

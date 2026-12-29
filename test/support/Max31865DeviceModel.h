@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 #include "MAX31865/CommandTable.h"
-#include "MAX31865/Config.h"
 #include "MAX31865/Status.h"
 
 namespace max31865_test {
@@ -87,7 +86,6 @@ private:
     void finishFaultCycle();
     void setReadySample(uint16_t code, uint8_t faultStatus);
     void acknowledgeRtdRead();
-    bool popSample(ModelSample &sample);
     uint16_t thresholdCode(uint8_t msbAddress) const;
     uint32_t oneShotDurationUs() const;
     uint32_t continuousPeriodUs() const;
@@ -106,8 +104,6 @@ private:
     bool _continuous;
     bool _oneShot;
     uint64_t _conversionDueUs;
-    bool _faultCyclePending;
-    MAX31865FaultCycle _faultCycle;
     FaultCyclePhase _faultCyclePhase;
     uint64_t _faultCycleDueUs;
     uint8_t _faultInputs;

@@ -92,42 +92,23 @@ def main() -> int:
 
     errors: list[str] = []
 
-    for rel, counts in observed_calls.items():
-        if rel not in ALLOWED_CALL_COUNTS:
-            errors.append(f"forbidden timing calls in unexpected file: {rel} -> {counts}")
-            continue
-        expected = ALLOWED_CALL_COUNTS[rel]
-        for call_name, count in counts.items():
-            exp = expected.get(call_name, 0)
+    for rel in sorted(observed_calls.keys() | ALLOWED_CALL_COUNTS.keys()):
+        observed = observed_calls.get(rel, {})
+        expected = ALLOWED_CALL_COUNTS.get(rel, {})
+        for name in sorted(observed.keys() | expected.keys()):
+            count = observed.get(name, 0)
+            exp = expected.get(name, 0)
             if count != exp:
                 errors.append(
-                    f"timing call count mismatch in {rel}: {call_name} observed={count}, expected={exp}"
+                    f"timing call count mismatch in {rel}: {name} observed={count}, expected={exp}"
                 )
 
-    for rel, expected in ALLOWED_CALL_COUNTS.items():
-        observed = observed_calls.get(rel, {})
-        if rel not in observed_calls:
-            for call_name, exp in expected.items():
-                if exp != 0:
-                    errors.append(
-                        f"timing call count mismatch in {rel}: {call_name} observed=0, expected={exp}"
-                    )
-        unexpected_calls = set(observed.keys()) - set(expected.keys())
-        if unexpected_calls:
-            errors.append(f"unexpected timing call types in {rel}: {sorted(unexpected_calls)}")
-
-    for rel, count in observed_includes.items():
+    for rel in sorted(observed_includes.keys() | ALLOWED_INCLUDE_COUNTS.keys()):
+        count = observed_includes.get(rel, 0)
         exp = ALLOWED_INCLUDE_COUNTS.get(rel, 0)
         if count != exp:
             errors.append(
                 f"Arduino include count mismatch in {rel}: observed={count}, expected={exp}"
-            )
-
-    for rel, exp in ALLOWED_INCLUDE_COUNTS.items():
-        obs = observed_includes.get(rel, 0)
-        if obs != exp:
-            errors.append(
-                f"Arduino include count mismatch in {rel}: observed={obs}, expected={exp}"
             )
 
     timing_text = (ROOT / "include" / "MAX31865" / "CommandTable.h").read_text(
