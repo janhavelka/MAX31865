@@ -19,7 +19,7 @@
   19/22 ms after each consumed continuous frame, including an immediate
   read. These guarded delays can skip early conversions. Overruns are
   estimates based on nominal periods. Use wired DRDY to react as soon as
-  the converter reports a result. [Sampling freshness](ARCHITECTURE.md#sampling-freshness)
+  the converter reports a result. [Sampling freshness](ARCHITECTURE.md)
 - A protected-input voltage fault halts ADC updates. D2 can remain latched
   after the physical condition clears. During one-shot cleanup, `stop()`
   can clear the latch and wait another full conversion interval.
@@ -35,7 +35,7 @@
 - No native ESP-IDF backend/example is bundled. ESP-IDF component metadata
   exposes the neutral core; the application owns and validates all callbacks.
   On ESP32-S3, ESP-IDF 6.0.1 polling can spin before the first SPI clock.
-  Frame length cannot bound callback duration. [SDK evidence](ESP_IDF.md#esp-idf-601-polling-audit)
+  Frame length cannot bound callback duration. [SDK evidence](ESP_IDF.md)
 - Default CVD conversion is limited to -200 to +850 degrees C. Custom domains
   and coefficients are accepted only after analytic derivative/extrema checks
   over the complete domain, plus finite strictly increasing grid and
@@ -49,10 +49,10 @@
   hardware design choice and needs board-level validation.
 - Automatic fault-cycle timing is supported only for external RC <= 100 us.
   Larger RC requires the manual sequence.
-- The [data-sheet audit](DATASHEET_AUDIT.md#fault-and-diagnostic-audit)
+- The [data-sheet audit](DATASHEET_AUDIT.md)
   records conflicting threshold comparisons. The register text and native
   model include equality, while Figure 4 and Tables 10–12 use strict
-  comparisons. The [hardware matrix](TESTING.md#required-hil-matrix)
+  comparisons. The [hardware matrix](TESTING.md)
   includes equality at both thresholds.
 - `end()` and destruction deliberately perform no I/O. Applications requiring
   a proven normally-off ADC must call bounded `stop()` before releasing the

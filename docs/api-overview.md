@@ -26,7 +26,7 @@ hardware state is required.
 An optional `powerReadyDelayMs` is a single begin-only sleep. It runs before
 `defaultOperationTimeoutMs` starts. Budget for both when calling `begin()`.
 The driver checks deadlines at callback boundaries and cannot preempt
-platform calls. See the [deadline model](ARCHITECTURE.md#transaction-and-deadline-model).
+platform calls. See the [deadline model](ARCHITECTURE.md).
 Every nonzero public operation timeout must be at most `INT32_MAX`
 milliseconds; this keeps all deadline comparisons unambiguous across unsigned
 millisecond-counter wraparound.
@@ -83,7 +83,7 @@ Use `max31865DefaultBeginConfig()` and replace every board-specific value:
   that omit the timeout.
 - `offlineThreshold`: nonzero passive-health failure streak threshold.
 
-The default PT100 profile uses the [MAX31865 data-sheet coefficients](DATASHEET_AUDIT.md#scaling-and-cvd-audit),
+The default PT100 profile uses the [MAX31865 data-sheet coefficients](DATASHEET_AUDIT.md),
 400 ohm RREF and a -200 to +850 degree C domain. PT1000 typically uses a
 4 kohm RREF. Custom positive R0 is supported.
 The configured curve must be finite, strictly increasing in its domain, and
@@ -130,7 +130,7 @@ Continuous `dataReady()`, `poll()` and `readSingle()` also require a
 deadlines include a 1 ms clock guard. While waiting, an ordinary readiness
 check yields false and a nonblocking sample request yields `NoData`.
 The fixed 18/21 ms cadence still drives the overrun estimate. See
-[sampling freshness](ARCHITECTURE.md#sampling-freshness).
+[sampling freshness](ARCHITECTURE.md).
 
 `readSample()` reads the buffered RTD registers immediately and can repeat
 an older result. It is rejected during an armed one-shot. In continuous

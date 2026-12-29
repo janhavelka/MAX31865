@@ -57,4 +57,4 @@ tests, and CHANGELOG together. Register/timing changes cite the current official
 data sheet. Release acceptance requires strict native gates, both sanitizer
 runs, ESP32-S2/S3 builds for all examples, package-consumer checks, warning-clean
 Doxygen, and explicit acceptance of dated evidence for the
-[required HIL matrix](TESTING.md#required-hil-matrix).
+[required HIL matrix](TESTING.md).

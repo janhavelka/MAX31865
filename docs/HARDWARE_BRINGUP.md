@@ -40,7 +40,7 @@ MSB-first SPI mode 1. Check the following on a logic analyzer.
 Use the rising CS edge of each CONFIG write as the timing reference for
 one-shot conversion and automatic fault detection. A CONFIG read showing
 D3:D2 clear only establishes that the cycle finished by that read. See
-the [data-sheet audit](DATASHEET_AUDIT.md#spi-audit).
+the [data-sheet audit](DATASHEET_AUDIT.md).
 
 `begin()` writes and verifies the managed image. A following `probe()` is
 read-only and reports image consistency, not silicon identity. The device has no
@@ -55,7 +55,7 @@ before trusting temperature conversion.
 
 For continuous mode, the first result uses the single-conversion maximum.
 Later maxima are 17.6 ms at 60 Hz and 21 ms at 50 Hz
-([Rev. 3, pp. 3–4, Note 5](DATASHEET_AUDIT.md#conversion-and-settling-audit)).
+([Rev. 3, pp. 3–4, Note 5](DATASHEET_AUDIT.md)).
 With DRDY wired, verify the pin goes low on completion and returns high
 when RTD data is read. Without DRDY, the driver rounds 17.6 ms up to
 18 ms and adds a 1 ms clock guard at either filter setting. Under
@@ -87,7 +87,7 @@ power supply, firmware version/commit, compiler environment, temperature
 reference, analyzer traces, raw logs, test result, date, and reviewer. Target
 compilation or a passing host model is not HIL evidence.
 
-The [serial harness](TESTING.md#serial-hil-evidence-runner) captures raw,
+The [serial harness](TESTING.md) captures raw,
 JSON and Markdown evidence from example 06. Its default commands only observe
 the device, but example 06 calls `begin()` at startup and can clear latched
 faults before capture. The parser leaves acceptance to a reviewer. The
