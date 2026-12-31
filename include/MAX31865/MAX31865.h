@@ -105,9 +105,14 @@ public:
     /**
      * @brief Explicit tracked recovery that reapplies the complete desired image.
      * @param timeoutMs Nonzero whole-operation deadline.
-     * @note MAX31865 has no software-reset command or RESET pin. Recovery first
-     * establishes CS high and normally-off CONFIG, then restores and verifies
-     * persistent state. It never restarts conversion implicitly.
+     * @note MAX31865 has no software-reset command or RESET pin. Recovery
+     * establishes CS high and normally waits to discard an armed one-shot.
+     * With wired DRDY and a confirmed trigger, it skips the wait only if
+     * two consecutive reads show CONFIG 00h, high threshold FFFFh and low
+     * threshold 0000h.
+     * It ignores only D0 of each threshold LSB. Recovery restores and verifies
+     * the desired idle settings. It never publishes a sample or restarts
+     * acquisition.
      */
     MAX31865Status recover(uint32_t timeoutMs);
 

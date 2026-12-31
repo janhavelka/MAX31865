@@ -42,6 +42,10 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- `recover()` can restore the desired settings after a converter reset
+  interrupts a one-shot with wired DRDY. It checks the power-on image twice
+  so one corrupt CONFIG read cannot abandon a live conversion. It publishes
+  no sample.
 - The timing check now catches a missing callback even when the other
   expected timing calls are still present in the same file.
 - All six Arduino examples check SPI startup before binding. If it fails,

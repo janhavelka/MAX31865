@@ -1267,6 +1267,504 @@ bool d2HaltsWiredOneShotButStopRemainsRecoverable()
     return true;
 }
 
+bool noWriteFrames(const ScriptedMax31865Transport &scripted)
+{
+    for (size_t i = 0U; i < scripted.eventCount(); ++i)
+    {
+        const TransportEvent &event = scripted.event(i);
+        if (event.kind == EventKind::Transfer)
+        {
+            CHECK_EQ(0U, event.tx[0] & 0x80U);
+        }
+    }
+    return true;
+}
+
+bool resetDuringOneShot(DriverFixture &fixture, uint32_t elapsedMs = 70U)
+{
+    auto &device = fixture.scripted.device();
+    fixture.scripted.resetLog();
+    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+    CHECK(device.oneShotActive());
+    device.powerOnReset();
+    fixture.scripted.advanceTimeMs(elapsedMs);
+    CHECK(!device.conversionRunning());
+    bool high = false;
+    CHECK(device.readDrdy(high).ok());
+    CHECK(high);
+    CHECK_EQ(0x00U, device.registerValue(0x07U));
+    fixture.scripted.resetLog();
+    return true;
+}
+
+bool recoverWithoutWaiting(DriverFixture &fixture)
+{
+    auto &scripted = fixture.scripted;
+    scripted.resetLog();
+    const uint64_t startUs = scripted.timeUs();
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(scripted.timeUs() - startUs < 5000U);
+    CHECK_EQ(0U, scripted.matchingEventCount(EventKind::SleepMs));
+    CHECK_EQ(0U, scripted.matchingEventCount(EventKind::ReadDrdy));
+    CHECK_EQ(0U, scripted.device().rtdReadAcknowledgeCount());
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK(fixture.driver.health().configurationKnown);
+    CHECK(!scripted.device().conversionRunning());
+    CHECK(!scripted.device().dataReady());
+    return true;
+}
+
+bool recoveryPreservedCounters(
+    const MAX31865Health &before, const MAX31865Health &after)
+{
+    CHECK_EQ(before.trackedSuccessCount + 1U, after.trackedSuccessCount);
+    CHECK_EQ(before.trackedFailureCount, after.trackedFailureCount);
+    CHECK_EQ(before.sampleFrameAttemptCount, after.sampleFrameAttemptCount);
+    CHECK_EQ(before.sampleFrameSuccessCount, after.sampleFrameSuccessCount);
+    CHECK_EQ(before.sampleFrameFailureCount, after.sampleFrameFailureCount);
+    CHECK_EQ(before.noDataCount, after.noDataCount);
+    CHECK_EQ(before.droppedSampleCount, after.droppedSampleCount);
+    CHECK_EQ(before.overrunCount, after.overrunCount);
+    CHECK_EQ(before.busLockTimeoutCount, after.busLockTimeoutCount);
+    CHECK_EQ(before.busLockFailureCount, after.busLockFailureCount);
+    CHECK_EQ(before.spiTransferFailureCount, after.spiTransferFailureCount);
+    CHECK_EQ(before.chipSelectFailureCount, after.chipSelectFailureCount);
+    CHECK_EQ(before.gpioFailureCount, after.gpioFailureCount);
+    CHECK_EQ(before.drdyTimeoutCount, after.drdyTimeoutCount);
+    CHECK_EQ(before.operationTimeoutCount, after.operationTimeoutCount);
+    CHECK_EQ(before.faultObservationCount, after.faultObservationCount);
+    CHECK_EQ(before.thresholdFaultObservationCount,
+             after.thresholdFaultObservationCount);
+    CHECK_EQ(before.referenceFaultObservationCount,
+             after.referenceFaultObservationCount);
+    CHECK_EQ(before.voltageFaultObservationCount,
+             after.voltageFaultObservationCount);
+    CHECK(after.hasLastSampleTimestamp);
+    CHECK_EQ(before.lastSampleTimestampUs, after.lastSampleTimestampUs);
+    return true;
+}
+
+template<bool custom>
+bool recoverLostWiredOneShot()
+{
+    DriverFixture fixture(true);
+    auto &device = fixture.scripted.device();
+    if (custom)
+    {
+        auto &config = fixture.config.initialDeviceConfig;
+        config.filter = MAX31865Filter::Hz50;
+        config.wireMode = MAX31865WireMode::ThreeWire;
+        config.biasEnabled = true;
+        config.thresholds.highCode = 0x1234U;
+        config.thresholds.lowCode = 0x0456U;
+    }
+    CHECK(fixture.begin().ok());
+    CHECK(device.enqueueSample(4000U));
+    MAX31865Sample sample{};
+    fixture.scripted.resetLog();
+    CHECK(fixture.driver.readOneShot(sample, 100U).ok());
+    CHECK_EQ(4000U, sample.rawCode);
+    CHECK_EQ(1U, sample.sampleCounter);
+    const uint32_t previousCount = sample.sampleCounter;
+    uint8_t previous[sizeof(sample)];
+    memcpy(previous, &sample, sizeof(sample));
+
+    CHECK(resetDuringOneShot(fixture));
+    CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+    CHECK(memcmp(previous, &sample, sizeof(sample)) == 0);
+    CHECK_EQ(MAX31865Error::DrdyTimeout,
+             fixture.driver.readSingle(sample, 10U).code);
+    CHECK(memcmp(previous, &sample, sizeof(sample)) == 0);
+    fixture.scripted.resetLog();
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.stop(100U).code);
+    CHECK(noWriteFrames(fixture.scripted));
+    const MAX31865Health before = fixture.driver.health();
+    CHECK_EQ(MAX31865State::Converting, before.state);
+    CHECK(before.configurationKnown);
+
+    CHECK(recoverWithoutWaiting(fixture));
+    CHECK(recoveryPreservedCounters(before, fixture.driver.health()));
+    CHECK_EQ(custom ? 0x91U : 0x00U, device.registerValue(0x00U));
+    CHECK_EQ(custom ? 0x24U : 0xFFU, device.registerValue(0x03U));
+    CHECK_EQ(custom ? 0x68U : 0xFEU, device.registerValue(0x04U));
+    CHECK_EQ(custom ? 0x08U : 0x00U, device.registerValue(0x05U));
+    CHECK_EQ(custom ? 0xACU : 0x00U, device.registerValue(0x06U));
+    bool ready = true;
+    CHECK(fixture.driver.dataReady(ready).ok());
+    CHECK(!ready);
+    CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+    CHECK(memcmp(previous, &sample, sizeof(sample)) == 0);
+    CHECK(device.enqueueSample(4200U));
+    fixture.scripted.resetLog();
+    CHECK(fixture.driver.readOneShot(sample, 100U).ok());
+    CHECK_EQ(4200U, sample.rawCode);
+    CHECK_EQ(previousCount + 1U, sample.sampleCounter);
+    return true;
+}
+
+bool recoverBeforeConversionMaximumIgnoresUndefinedThresholdBits()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    CHECK(resetDuringOneShot(fixture, 0U));
+    fixture.scripted.device().setRegisterReadOverride(0x04U, 0xFEU);
+    fixture.scripted.device().setAlternatingRegisterReadOverride(
+        0x06U, 0x01U, 0x00U);
+    CHECK(recoverWithoutWaiting(fixture));
+    return true;
+}
+
+bool recoveryRequiresCompletePowerOnImage()
+{
+    // Include CONFIG command bits that ordinary persistent verification masks.
+    const uint8_t mismatches[][2] = {
+        {0x00U, 0x80U}, {0x00U, 0x40U}, {0x00U, 0x20U}, {0x00U, 0x10U},
+        {0x00U, 0x08U}, {0x00U, 0x04U}, {0x00U, 0x02U}, {0x00U, 0x01U},
+        {0x03U, 0xFEU}, {0x04U, 0xFDU}, {0x05U, 0x01U}, {0x06U, 0x02U}};
+    for (const auto &mismatch : mismatches)
+    {
+        DriverFixture fixture;
+        CHECK(fixture.begin().ok());
+        CHECK(resetDuringOneShot(fixture));
+        fixture.scripted.device().setRegisterReadOverride(
+            mismatch[0], mismatch[1]);
+        CHECK_EQ(MAX31865Error::OperationTimeout,
+                 fixture.driver.recover(20U).code);
+        CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+        CHECK(noWriteFrames(fixture.scripted));
+    }
+    return true;
+}
+
+template<bool resetBeforeTrigger>
+bool recoveryRetainsRunningOneShot()
+{
+    DriverFixture fixture;
+    auto &device = fixture.scripted.device();
+    if (resetBeforeTrigger)
+    {
+        fixture.config.initialDeviceConfig.thresholds.highCode = 0x1234U;
+        fixture.config.initialDeviceConfig.thresholds.lowCode = 0x0456U;
+    }
+    CHECK(fixture.begin().ok());
+    if (resetBeforeTrigger)
+    {
+        device.powerOnReset();
+    }
+    CHECK(device.enqueueSample(4100U));
+    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+    CHECK_EQ(0xA0U, device.registerValue(0x00U));
+    if (resetBeforeTrigger)
+    {
+        CHECK_EQ(0xFFU, device.registerValue(0x03U));
+        CHECK_EQ(0x00U, device.registerValue(0x05U));
+        // Even if D5 has self-cleared, VBIAS still belongs to this conversion.
+        device.setRegisterReadOverride(0x00U, 0x80U);
+    }
+    fixture.scripted.resetLog();
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.recover(20U).code);
+    CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+    CHECK(device.oneShotActive());
+    CHECK(noWriteFrames(fixture.scripted));
+    fixture.scripted.advanceTimeMs(55U);
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(4100U, sample.rawCode);
+    CHECK_EQ(1U, sample.sampleCounter);
+    return true;
+}
+
+bool singleBadConfigReadKeepsRunningOneShot()
+{
+    DriverFixture fixture;
+    auto &scripted = fixture.scripted;
+    auto &device = scripted.device();
+    CHECK(fixture.begin().ok());
+    CHECK(device.enqueueSample(4100U));
+    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+    device.setRegisterReadOverride(0x00U, 0x00U);
+    scripted.resetLog();
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.recover(20U).code);
+    CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+    CHECK(device.oneShotActive());
+    CHECK(noWriteFrames(scripted));
+
+    scripted.advanceTimeMs(55U);
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK_EQ(4100U, sample.rawCode);
+    CHECK_EQ(1U, sample.sampleCounter);
+    return true;
+}
+
+bool recoveryWaitsForD2HaltedOneShot()
+{
+    DriverFixture fixture;
+    auto &device = fixture.scripted.device();
+    CHECK(fixture.begin().ok());
+    CHECK(device.enqueueSample(4100U));
+    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+    device.setFaultInputs(0x04U);
+    fixture.scripted.advanceTimeMs(70U);
+    CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.recover(20U).code);
+    CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    CHECK(device.oneShotActive());
+    CHECK_EQ(0U, device.conversionCount());
+    device.setFaultInputs(0U);
+    fixture.scripted.resetLog();
+    const uint64_t startUs = fixture.scripted.timeUs();
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(fixture.scripted.timeUs() - startUs >= 55000U);
+    CHECK_EQ(1U, device.conversionCount());
+    CHECK(!device.dataReady());
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK_EQ(0U, fixture.driver.health().sampleFrameAttemptCount);
+    return true;
+}
+
+bool singleBadConfigReadCannotLeakResumedResult()
+{
+    DriverFixture fixture;
+    auto &scripted = fixture.scripted;
+    auto &device = scripted.device();
+    CHECK(fixture.begin().ok());
+    CHECK(device.enqueueSample(4100U));
+    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+    device.setFaultInputs(0x04U);
+    scripted.advanceTimeMs(70U);
+    scripted.resetLog();
+    CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.recover(20U).code);
+    CHECK_EQ(5U, scripted.matchingEventCount(EventKind::Transfer));
+    CHECK_EQ(0x80U, device.registerValue(0x00U));
+    CHECK(device.oneShotActive());
+
+    device.setFaultInputs(0x00U);
+    device.setRegisterReadOverride(0x00U, 0x00U);
+    scripted.resetLog();
+    const uint64_t startUs = scripted.timeUs();
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(scripted.timeUs() - startUs >= 55000U);
+    CHECK(!device.conversionRunning());
+    CHECK(!device.dataReady());
+    CHECK_EQ(0U, fixture.driver.health().sampleFrameAttemptCount);
+
+    // Let any undiscarded result arrive between the RTD flush and the trigger.
+    CHECK(device.enqueueSample(4200U));
+    scripted.resetLog();
+    CHECK(scripted.addFailure(makeTimedSuccess(
+        EventKind::LockBus, 4U, 60000U)));
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.readOneShot(sample, 250U).ok());
+    CHECK_EQ(4200U, sample.rawCode);
+    CHECK_EQ(1U, sample.sampleCounter);
+    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_DATA_VALID) != 0U);
+    return true;
+}
+
+bool recoveryAfterResetAllowsD2ToReassert()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    CHECK(resetDuringOneShot(fixture));
+    fixture.scripted.device().setFaultInputs(0x04U);
+    CHECK(recoverWithoutWaiting(fixture));
+    CHECK_EQ(0x04U, fixture.scripted.device().faultLatch());
+    fixture.scripted.resetLog();
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.triggerSingleConversion(100U).code);
+    CHECK(!fixture.scripted.device().conversionRunning());
+    return true;
+}
+
+bool stuckSpiResponseCannotProveReset()
+{
+    DriverFixture fixture;
+    static int stuckByte;
+    stuckByte = -1;
+    fixture.config.transport.transfer = [](
+        void *user, const uint8_t *tx, uint8_t *rx, size_t length,
+        uint32_t timeoutMs) {
+        if (stuckByte >= 0)
+        {
+            memset(rx, stuckByte, length); // Drop writes as well.
+            return MAX31865Status::Ok();
+        }
+        return static_cast<ScriptedMax31865Transport *>(user)->transfer(
+            tx, rx, length, timeoutMs);
+    };
+    CHECK(fixture.begin().ok());
+    CHECK(resetDuringOneShot(fixture));
+    const uint8_t responses[] = {0x00U, 0xFFU};
+    for (uint8_t response : responses)
+    {
+        stuckByte = response;
+        fixture.scripted.resetLog();
+        const uint64_t startUs = fixture.scripted.timeUs();
+        const MAX31865Status status = fixture.driver.recover(100U);
+        CHECK_EQ(response == 0x00U ? MAX31865Error::OperationTimeout
+                                  : MAX31865Error::DeviceFault,
+                 status.code);
+        CHECK(fixture.scripted.timeUs() - startUs <= 100000U);
+        CHECK(fixture.driver.state() != MAX31865State::Ready);
+        CHECK_EQ(0U, fixture.driver.health().sampleFrameAttemptCount);
+    }
+    stuckByte = -1;
+    CHECK(recoverWithoutWaiting(fixture));
+    return true;
+}
+
+bool checkRetryAfterImageReadFailure(DriverFixture &fixture)
+{
+    CHECK(noWriteFrames(fixture.scripted));
+    CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+    CHECK(fixture.driver.health().configurationKnown);
+    // Only an armed one-shot blocks immediate reads in Converting.
+    MAX31865Sample sample{};
+    CHECK_EQ(MAX31865Error::InvalidState, fixture.driver.readSample(sample).code);
+    CHECK(recoverWithoutWaiting(fixture));
+    return true;
+}
+
+bool secondResetImageMustAlsoMatch()
+{
+    const uint8_t mismatches[][2] = {{0x00U, 0x80U}, {0x06U, 0x02U}};
+    for (const auto &mismatch : mismatches)
+    {
+        DriverFixture fixture;
+        CHECK(fixture.begin().ok());
+        CHECK(resetDuringOneShot(fixture, 0U));
+        fixture.scripted.device().setRegisterReadOverride(
+            mismatch[0], mismatch[1], 2U);
+        CHECK_EQ(MAX31865Error::OperationTimeout,
+                 fixture.driver.recover(20U).code);
+        CHECK_EQ(4U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+        CHECK(checkRetryAfterImageReadFailure(fixture));
+        CHECK_EQ(13U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+    }
+    return true;
+}
+
+bool failedResetImageReadKeepsArm()
+{
+    for (uint32_t frame = 1U; frame <= 4U; ++frame)
+    {
+        DriverFixture fixture;
+        CHECK(fixture.begin().ok());
+        CHECK(resetDuringOneShot(fixture));
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::Transfer, frame, MAX31865Error::SpiTransferFailed)));
+        CHECK_EQ(MAX31865Error::SpiTransferFailed,
+                 fixture.driver.recover(100U).code);
+        CHECK(checkRetryAfterImageReadFailure(fixture));
+    }
+    return true;
+}
+
+template<bool lockTimeout>
+bool failedRecoveryAfterResetCannotRestoreArm()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    CHECK(resetDuringOneShot(fixture));
+    if (lockTimeout)
+    {
+        // Synchronization and both complete images take locks 1 through 5.
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::LockBus, 6U, MAX31865Error::BusLockTimeout)));
+        CHECK_EQ(MAX31865Error::BusLockTimeout,
+                 fixture.driver.recover(100U).code);
+        CHECK(noWriteFrames(fixture.scripted));
+    }
+    else
+    {
+        // The third threshold read verifies the reapplied image.
+        fixture.scripted.device().setRegisterReadOverride(0x03U, 0xFEU, 3U);
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.recover(100U).code);
+    }
+    CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    CHECK(!fixture.driver.health().configurationKnown);
+    CHECK(recoverWithoutWaiting(fixture));
+    // A disarmed retry takes the normal nine frames without another image check.
+    CHECK_EQ(9U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+    return true;
+}
+
+bool resetImageReadSharesRecoveryDeadline()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    CHECK(resetDuringOneShot(fixture, 0U));
+    CHECK(fixture.scripted.addFailure(makeTimedSuccess(
+        EventKind::Transfer, 2U, 20000U)));
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.recover(20U).code);
+    CHECK_EQ(2U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+    CHECK(checkRetryAfterImageReadFailure(fixture));
+    return true;
+}
+
+bool secondResetImageUsesRemainingDeadline()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    CHECK(resetDuringOneShot(fixture, 0U));
+    CHECK(fixture.scripted.addFailure(makeTimedSuccess(
+        EventKind::Transfer, 2U, 8000U)));
+    CHECK(fixture.scripted.addFailure(makeTimedSuccess(
+        EventKind::Transfer, 4U, 12000U)));
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.recover(20U).code);
+    CHECK_EQ(4U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+    CHECK(checkRetryAfterImageReadFailure(fixture));
+    return true;
+}
+
+bool recoverySkipsResetCheckWithoutDrdyOrCertainCommand()
+{
+    const bool wired[] = {false, true};
+    for (bool hasDrdy : wired)
+    {
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        fixture.scripted.resetLog();
+        if (hasDrdy)
+        {
+            // Leave too little cleanup time to resolve the uncertain D5 write.
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::Transfer, 4U, MAX31865Error::SpiTransferFailed)));
+            CHECK_EQ(MAX31865Error::RestoreFailed,
+                     fixture.driver.triggerSingleConversion(20U).code);
+        }
+        else
+        {
+            CHECK(fixture.scripted.device().enqueueSample(4100U));
+            CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+        }
+        fixture.scripted.advanceTimeMs(70U);
+        fixture.scripted.resetLog();
+        CHECK(fixture.driver.recover(100U).ok());
+        const uint8_t frames[] = {
+            0x07U, 0x01U, 0x80U, 0x00U, 0x00U, 0x80U,
+            0x80U, 0x83U, 0x80U, 0x00U, 0x03U, 0x80U};
+        size_t frame = 0U;
+        for (size_t i = 0U; i < fixture.scripted.eventCount(); ++i)
+        {
+            const auto &event = fixture.scripted.event(i);
+            if (event.kind == EventKind::Transfer)
+            {
+                if (hasDrdy && frame == 1U)
+                {
+                    ++frame; // High DRDY on the uncertain path skips RTD.
+                }
+                CHECK(frame < sizeof(frames));
+                CHECK_EQ(frames[frame], event.tx[0]);
+                ++frame;
+            }
+        }
+        CHECK_EQ(sizeof(frames), frame);
+    }
+    return true;
+}
+
 bool d2ObservationKeepsNoDrdyContinuousOverrunsHalted()
 {
     DriverFixture fixture(false);
@@ -1588,6 +2086,39 @@ int main()
          d2HaltsNoDrdyOneShotUntilClearAndFreshHorizon},
         {"wired D2 one-shot recovery",
          d2HaltsWiredOneShotButStopRemainsRecoverable},
+        {"recover lost wired one-shot with defaults",
+         recoverLostWiredOneShot<false>},
+        {"recover lost wired one-shot with custom settings",
+         recoverLostWiredOneShot<true>},
+        {"early reset with undefined threshold bits",
+         recoverBeforeConversionMaximumIgnoresUndefinedThresholdBits},
+        {"recovery requires the complete power-on image",
+         recoveryRequiresCompletePowerOnImage},
+        {"recovery keeps a running one-shot", recoveryRetainsRunningOneShot<false>},
+        {"reset before trigger keeps a running one-shot",
+         recoveryRetainsRunningOneShot<true>},
+        {"one bad CONFIG read keeps a running one-shot armed",
+         singleBadConfigReadKeepsRunningOneShot},
+        {"recovery waits for a D2-halted one-shot",
+         recoveryWaitsForD2HaltedOneShot},
+        {"one bad CONFIG read cannot leak a resumed result",
+         singleBadConfigReadCannotLeakResumedResult},
+        {"D2 can reassert after reset recovery",
+         recoveryAfterResetAllowsD2ToReassert},
+        {"stuck SPI response cannot prove reset", stuckSpiResponseCannotProveReset},
+        {"second reset image must also match", secondResetImageMustAlsoMatch},
+        {"failed reset image read keeps one-shot armed",
+         failedResetImageReadKeepsArm},
+        {"failed verification after reset disarms",
+         failedRecoveryAfterResetCannotRestoreArm<false>},
+        {"lock timeout after reset evidence disarms",
+         failedRecoveryAfterResetCannotRestoreArm<true>},
+        {"reset image read shares the recovery deadline",
+         resetImageReadSharesRecoveryDeadline},
+        {"second reset image uses the remaining deadline",
+         secondResetImageUsesRemainingDeadline},
+        {"unchanged recovery frames without DRDY or with uncertain command",
+         recoverySkipsResetCheckWithoutDrdyOrCertainCommand},
         {"D2 halts elapsed continuous overrun estimates",
          d2ObservationKeepsNoDrdyContinuousOverrunsHalted},
         {"RTD fault evidence survives status-read failure",

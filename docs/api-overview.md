@@ -39,12 +39,19 @@ Use `readSingle()` to finish it or `stop()` to discard it. A D2 voltage fault
 can halt conversion. Once the physical condition clears, `stop()` or
 `recover()` can clear a latched D2 and wait a full conversion interval again.
 
+If the converter resets during a confirmed one-shot with wired DRDY, use
+`recover()` before `stop()`. Recovery skips the wait only if two consecutive
+reads show CONFIG 00h, high threshold FFFFh and low threshold 0000h.
+It ignores D0 of each threshold LSB. See the
+[recovery limitations](KNOWN_LIMITATIONS.md).
+
 The lifecycle states are `Uninitialized`, `Ready`, `Converting` and
 `Fault`. A loss of CS control, a configuration mismatch or an RTD transfer
 with uncertain completion can put the driver in `Fault`. Use
 `recover(timeoutMs)` to reapply the desired image and return to `Ready`
-with acquisition disarmed. The MAX31865 has no device-ID register,
-reset pin or software-reset command.
+with acquisition disarmed. Recovery preserves lifetime counters and publishes
+no sample. Start a new conversion explicitly. The MAX31865 has no device-ID
+register, reset pin or software-reset command.
 
 ## Status and health
 

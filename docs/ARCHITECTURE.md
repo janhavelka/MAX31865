@@ -101,6 +101,25 @@ and verifies the desired settings, requests a latch clear and leaves
 acquisition stopped. A persistent voltage fault can immediately reassert
 D2 (Rev. 3, p. 14). Use `readFaultStatus()` to check the latch afterward.
 
+For an armed one-shot with a confirmed trigger and wired DRDY, `recover()`
+reads CONFIG and all four threshold bytes before waiting. Only a match
+with the power-on image prompts a second complete read. Both reads share
+the recovery deadline and leave DRDY untouched. The driver skips the wait
+only if both reads show CONFIG 00h, high threshold FFFFh and low threshold
+0000h. It ignores only D0 of each threshold LSB (MAX31865 19-6478 Rev. 3,
+Tables 1 and 2, p. 13, and Table 6, p. 16).
+
+The driver keeps VBIAS on while armed, so a live conversion cannot have
+CONFIG 00h. A reset before the trigger can leave a live conversion with
+power-on thresholds. The high threshold rules out a stuck-low SPI response.
+The second read guards against one corrupt CONFIG response. Two consecutive
+corrupt responses that both show the complete power-on image would still
+be accepted.
+
+After both matches, recovery disarms the lost conversion without publishing
+a sample. If restoration then fails, the driver enters `Fault` with
+configuration unknown. It never rearms the lost conversion.
+
 ## Sampling freshness
 
 Reading either RTD register acknowledges DRDY. Start paths flush the old

@@ -120,6 +120,20 @@ bool persistentByteMatches(uint8_t address, uint8_t actual, uint8_t expected)
     return (actual & mask) == (expected & mask);
 }
 
+bool matchesPowerOnImage(uint8_t config, const uint8_t thresholds[4])
+{
+    // Compare all CONFIG bits. Only D0 of each threshold LSB is undefined.
+    return config == max31865_cmd::CONFIG_RESET &&
+        thresholds[0] == max31865_cmd::HIGH_FAULT_MSB_RESET &&
+        persistentByteMatches(
+            max31865_cmd::REG_HIGH_FAULT_LSB, thresholds[1],
+            max31865_cmd::HIGH_FAULT_LSB_RESET) &&
+        thresholds[2] == max31865_cmd::LOW_FAULT_MSB_RESET &&
+        persistentByteMatches(
+            max31865_cmd::REG_LOW_FAULT_LSB, thresholds[3],
+            max31865_cmd::LOW_FAULT_LSB_RESET);
+}
+
 MAX31865Status timeoutStatus(
     MAX31865Error code,
     MAX31865OperationContext &operation)
@@ -1968,6 +1982,26 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
     const uint32_t baselineNextReadyMs = _nextReadyMs;
 
     status = synchronizeChipSelect(operation);
+    if (status.ok() && _oneShotArmed && !_oneShotCommitUncertain &&
+        _transport.capabilities.hasDrdy)
+    {
+        // A live one-shot keeps VBIAS set but can have power-on thresholds.
+        // Confirm the full image twice so one corrupt CONFIG response cannot
+        // make us abandon the conversion. The high threshold rules out a
+        // stuck-low response.
+        uint8_t config = 0U;
+        uint8_t thresholds[4]{};
+        status = readPersistentImage(config, thresholds, operation);
+        if (status.ok() && matchesPowerOnImage(config, thresholds))
+        {
+            status = readPersistentImage(config, thresholds, operation);
+            if (status.ok() && matchesPowerOnImage(config, thresholds))
+            {
+                operation.unsafeStateObserved = true;
+                disarmConversion();
+            }
+        }
+    }
     if (status.ok() && _oneShotArmed)
     {
         status = stopInternal(operation);
