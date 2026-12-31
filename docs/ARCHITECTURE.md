@@ -130,7 +130,8 @@ configuration unknown. It never rearms the lost conversion.
 Reading either RTD register acknowledges DRDY. Start paths flush the old
 result before arming acquisition. With DRDY wired, only a low pin proves
 readiness. If it stays high through the maximum conversion time, a bounded
-FAULT_STATUS read checks for a latched D2 voltage fault.
+FAULT_STATUS read checks for a latched D2 voltage fault. After one more
+conversion time without D2 the wait ends with `DrdyTimeout`.
 
 Without DRDY the driver tracks two times in the same modulo-32-bit clock.
 

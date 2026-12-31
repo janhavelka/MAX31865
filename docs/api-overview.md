@@ -35,7 +35,9 @@ An armed one-shot cannot be cancelled by a later CONFIG write. `stop()` waits
 for completion, discards the result and restores the normally-off CONFIG.
 Allow for the remaining conversion time, the 1 ms clock guard without DRDY,
 and bus and cleanup time. A readiness timeout leaves the conversion armed.
-Use `readSingle()` to finish it or `stop()` to discard it. A D2 voltage fault
+Use `readSingle()` to finish it or `stop()` to discard it. After a
+`DrdyTimeout`, `stop()` compares the settings in the chip and enters `Fault`
+if they differ. A D2 voltage fault
 can halt conversion. Once the physical condition clears, `stop()` or
 `recover()` can clear a latched D2 and wait a full conversion interval again.
 If `stop()` discarded the result but could not write the idle CONFIG, the
@@ -163,7 +165,17 @@ state under one whole-operation deadline.
 With a DRDY capability, the active-low pin is readiness-authoritative. A high
 level remains not ready after the maximum; the driver does not replace it with
 an elapsed guess. At or after that horizon, a FAULT_STATUS read can identify
-a latched D2 voltage fault. Otherwise a bounded wait can return `DrdyTimeout`.
+a latched D2 voltage fault. Otherwise the wait ends with `DrdyTimeout` after
+two of the longest conversions plus one clock step:
+
+| Counted from | 60 Hz | 50 Hz |
+| --- | --- | --- |
+| start of a one-shot | 111 ms | 133 ms |
+| `startContinuous()` | 74 ms | 88 ms |
+| last read result in continuous mode | 37 ms | 43 ms |
+
+Then call `stop()` or `recover()` before the next start. A shorter `timeoutMs`
+of a blocking read also gives `DrdyTimeout`, but the conversion can go on.
 Without DRDY, the first deadline is 56 ms at 60 Hz or 67 ms at 50 Hz.
 Continuous `dataReady()`, `poll()` and `readSingle()` also require a
 19 ms or 22 ms gap respectively after the last consumed RTD frame. Both

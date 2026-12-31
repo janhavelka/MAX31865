@@ -98,7 +98,8 @@ repeated acquisition example.
 | Consume an armed result | `readSingle(sample, timeoutMs)` | A zero timeout checks once without sleeping. |
 | Inspect buffered data | `readSample(sample)` | Can repeat a result and acknowledge DRDY. Rejected while a one-shot is armed. |
 
-With DRDY wired, only a low pin proves readiness. Without DRDY, continuous
+With DRDY wired, only a low pin proves readiness. If it stays high for two
+conversions, reads return `DrdyTimeout`. Without DRDY, continuous
 sampling uses the following millisecond limits.
 
 | Notch | First eligible read | Later hardware maximum | Earliest fresh read after consuming a frame |

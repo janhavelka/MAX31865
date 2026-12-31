@@ -563,6 +563,7 @@ void MAX31865::resetLocalState()
     _rtdConfig = max31865DefaultRtdConfig();
     _configurationKnown = false;
     disarmConversion();
+    _resultMissing = false;
     _chipSelectUncertain = false;
     _defaultOperationTimeoutMs = kDefaultOperationTimeoutMs;
     _clockResolutionMs = kDefaultClockResolutionMs;
@@ -1371,6 +1372,7 @@ MAX31865Status MAX31865::verifyDesiredImage(
     }
 
     _configurationKnown = true;
+    _resultMissing = false;
     return MAX31865Status::Ok();
 }
 
@@ -1833,6 +1835,7 @@ void MAX31865::disarmConversion()
 
 void MAX31865::scheduleFirstResult()
 {
+    _resultMissing = false;
     _readyLatched = false;
     _timedReadinessHalted = false;
     _readGuardActive = false;
@@ -2662,7 +2665,15 @@ MAX31865Status MAX31865::dataReadyInternal(
                     MAX31865Error::OperationTimeout, operation);
             }
         }
-        if (!out && timeReached(readinessNowMs, _nextReadyMs))
+        // elapsedMs() still counts 25 days later, where timeReached() turns
+        // back to false.
+        const uint32_t overdueMs = elapsedMs(readinessNowMs, _nextReadyMs);
+        if (out)
+        {
+            _resultMissing = false;
+        }
+        else if (_resultMissing || overdueMs > 0U ||
+                 timeReached(readinessNowMs, _nextReadyMs))
         {
             // A protected-input voltage fault can halt ADC updates beyond the
             // documented conversion maximum, leaving wired DRDY high forever.
@@ -2687,6 +2698,16 @@ MAX31865Status MAX31865::dataReadyInternal(
                     MAX31865Error::DeviceFault,
                     "voltage fault halted DRDY conversion readiness",
                     observed.raw);
+            }
+            const uint32_t oneMoreMs = _continuous
+                ? continuousConversionTimeMs()
+                : singleConversionTimeMs();
+            if (_resultMissing || overdueMs >= oneMoreMs)
+            {
+                _resultMissing = true;
+                return MAX31865Status::Error(
+                    MAX31865Error::DrdyTimeout,
+                    "DRDY stayed high for two conversions");
             }
         }
         return MAX31865Status::Ok();
@@ -3072,6 +3093,12 @@ MAX31865Status MAX31865::stopInternal(
             }
             continue;
         }
+        if (status.code == MAX31865Error::DrdyTimeout)
+        {
+            // Two conversion times are over, so nothing can still be running.
+            disarmConversion();
+            break;
+        }
         if (!status.ok())
         {
             return status;
@@ -3226,6 +3253,16 @@ MAX31865Status MAX31865::stop(uint32_t timeoutMs)
     {
         operation = makeOperation(timeoutMs);
         status = stopInternal(operation);
+        if (status.ok() && _resultMissing)
+        {
+            // A chip that restarted gives no result either, and it no longer
+            // holds the settings.
+            status = verifyDesiredImage(operation);
+            if (!status.ok())
+            {
+                enterFault();
+            }
+        }
     }
     return finishOperation(status, trackingFor(status, true), operation);
 }
@@ -3308,7 +3345,8 @@ MAX31865Status MAX31865::readSampleInternal(
             else
             {
                 _timedReadinessHalted = false;
-                _nextReadyMs = now + continuousConversionTimeMs();
+                _nextReadyMs =
+                    now + guardedWaitMs(continuousConversionTimeMs());
             }
             _readyLatched = false;
             if (_configurationKnown && _state != MAX31865State::Fault)

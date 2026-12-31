@@ -159,6 +159,7 @@ public:
      * With wired DRDY and a confirmed trigger, it skips the wait only if
      * two consecutive reads show CONFIG 00h, high threshold FFFFh and low
      * threshold 0000h.
+     * If DRDY stays high, the wait ends like in dataReady().
      * It ignores only D0 of each threshold LSB. Recovery restores and verifies
      * the desired idle settings. It never publishes a sample or restarts
      * acquisition.
@@ -230,6 +231,10 @@ public:
      * later stop() or recover() call.
      * @note If the result was discarded but the idle CONFIG write failed, the
      * state is Fault: VBIAS can still be on and only recover() continues.
+     * @note After a DrdyTimeout, or if DRDY stays high that long during this
+     * call, stop() gives up the result and compares the settings in the chip.
+     * Other settings, for example after a chip restart, end in
+     * RegisterVerifyFailed and Fault. recover() then restores them.
      */
     MAX31865Status stop(uint32_t timeoutMs);
     /** @} */
@@ -243,6 +248,12 @@ public:
      * latched D2 voltage fault. D2 can outlast the ADC halt. Without DRDY,
      * the driver uses elapsed timing and the same D2 check. Output is
      * preserved on failure.
+     * @note If DRDY stays high without D2, the wait ends with DrdyTimeout after
+     * two of the longest conversions plus one clock step. At 60/50 Hz that is
+     * 111/133 ms after the start of a one-shot, 74/88 ms after
+     * startContinuous() and 37/43 ms after the last read result. This also
+     * ends poll(), readSingle() and readOneShot(). The state stays Converting
+     * until stop() or recover(). A result that still comes is read.
      */
     MAX31865Status dataReady(bool &out);
     /**
@@ -622,6 +633,7 @@ private:
     bool _oneShotCommitUncertain;
     bool _inheritedOneShot50Hz; // Found running with the slower notch.
     bool _readyLatched; // A nominal result is pending, possibly still guarded.
+    bool _resultMissing; // DRDY stayed high for two conversions.
     bool _timedReadinessHalted;
     bool _readGuardActive;
     bool _chipSelectUncertain;

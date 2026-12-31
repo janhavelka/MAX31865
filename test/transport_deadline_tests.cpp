@@ -2737,8 +2737,9 @@ MAX31865Status highPin(void *, MAX31865Pin, bool *level)
 
 bool reportedChipRestartReplacesTheRebind()
 {
-    // A restart during a one-shot with wired DRDY: stop() cannot see it, and
-    // its fault clear removes the power-on image that recover() looks for.
+    // A restart during a one-shot with wired DRDY: the fault clear of stop()
+    // removes the power-on image. recover() then waits until the result is
+    // overdue, and invalidateDeviceState() makes this wait shorter.
     DriverFixture fixture;
     CHECK(fixture.begin().ok());
     CHECK(fixture.driver.triggerSingleConversion(100U).ok());
@@ -2750,7 +2751,7 @@ bool reportedChipRestartReplacesTheRebind()
     fixture.scripted.device().setFaultInputs(0U);
     CHECK(!fixture.driver.recover(100U).ok());
     CHECK(fixture.driver.invalidateDeviceState().ok());
-    CHECK(fixture.driver.recover(200U).ok());
+    CHECK(fixture.driver.recover(100U).ok());
     CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
 
     // A broken DRDY line: the result is there, but the pin stays high.

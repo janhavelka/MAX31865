@@ -25,8 +25,8 @@ publication is explicitly authorized.
 - Core-only ESP-IDF component and an [SDK polling audit](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit)
   documenting why the proposed native adapter remains archived.
 - `invalidateDeviceState()` tells the driver that the chip could have
-  restarted. It needs no transfer. `recover()` then restores the settings,
-  also in the two cases that needed `end()` and `begin()` before.
+  restarted. It needs no transfer. `recover()` then restores the settings and
+  waits only as long as a one-shot could still run.
 - `MAX31865BeginConfig::clockResolutionMs` for clocks that step by more than
   1 ms, for example a 100 Hz tick count. Conversion waits are rounded up to
   whole steps plus one step. The default is 1 ms with the same waits as before.
@@ -55,6 +55,14 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- With wired DRDY, `poll()` and `dataReady()` returned no error for as long as
+  the pin stayed high. They now return `DrdyTimeout` after two of the longest
+  conversions plus one clock step, for example 111 ms after the start of a
+  60 Hz one-shot. Blocking reads end there too. A voltage fault that stops the
+  converter still gives `DeviceFault`.
+- `stop()` and `recover()` no longer time out if a one-shot ends without a low
+  DRDY. After a `DrdyTimeout`, `stop()` compares the settings in the chip and
+  enters `Fault` if the chip lost them.
 - A call that fails and then also misses its limit returns the first error, for
   example `SpiTransferFailed` or `BusLockTimeout`. It returned
   `OperationTimeout`. The timeout still counts in `operationTimeoutCount`.

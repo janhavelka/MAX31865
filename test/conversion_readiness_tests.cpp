@@ -1377,7 +1377,8 @@ bool recoverLostWiredOneShot()
              fixture.driver.readSingle(sample, 10U).code);
     CHECK(memcmp(previous, &sample, sizeof(sample)) == 0);
     fixture.scripted.resetLog();
-    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.stop(100U).code);
+    // Too short for the end of the wait, so nothing is written.
+    CHECK_EQ(MAX31865Error::OperationTimeout, fixture.driver.stop(20U).code);
     CHECK(noWriteFrames(fixture.scripted));
     const MAX31865Health before = fixture.driver.health();
     CHECK_EQ(MAX31865State::Converting, before.state);
@@ -1601,11 +1602,11 @@ bool stuckSpiResponseCannotProveReset()
         stuckByte = response;
         fixture.scripted.resetLog();
         const uint64_t startUs = fixture.scripted.timeUs();
-        const MAX31865Status status = fixture.driver.recover(100U);
+        const MAX31865Status status = fixture.driver.recover(20U);
         CHECK_EQ(response == 0x00U ? MAX31865Error::OperationTimeout
                                   : MAX31865Error::DeviceFault,
                  status.code);
-        CHECK(fixture.scripted.timeUs() - startUs <= 100000U);
+        CHECK(fixture.scripted.timeUs() - startUs <= 20000U);
         CHECK(fixture.driver.state() != MAX31865State::Ready);
         CHECK_EQ(0U, fixture.driver.health().sampleFrameAttemptCount);
     }
@@ -1888,6 +1889,7 @@ bool unreportedChipRestartInContinuousModeGivesNoValue()
     for (const bool hasDrdy : {false, true})
     {
         DriverFixture fixture(hasDrdy);
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
         CHECK(fixture.begin().ok());
         CHECK(fixture.driver.startContinuous(100U).ok());
         fixture.scripted.device().powerOnReset();
@@ -1895,8 +1897,9 @@ bool unreportedChipRestartInContinuousModeGivesNoValue()
         for (uint8_t round = 0U; round < 5U; ++round)
         {
             fixture.scripted.advanceTimeMs(60U);
-            CHECK_EQ(hasDrdy ? MAX31865Error::NoData
-                             : MAX31865Error::ConversionOutOfRange,
+            CHECK_EQ(!hasDrdy ? MAX31865Error::ConversionOutOfRange
+                     : round == 0U ? MAX31865Error::NoData
+                                   : MAX31865Error::DrdyTimeout,
                      fixture.driver.poll(sample).code);
             CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
         }
@@ -2242,6 +2245,327 @@ bool spiBackedNoDataClearsFailureStreakWithoutBecomingFailure()
         CHECK(after.configurationKnown);
         CHECK_EQ(MAX31865Error::NoData, after.lastOperation.code);
         CHECK(!fixture.scripted.busLocked());
+    }
+    return true;
+}
+
+bool gDrdyLineBroken = false;
+
+MAX31865Status breakableDrdy(void *user, MAX31865Pin, bool *level)
+{
+    *level = true;
+    return gDrdyLineBroken
+        ? MAX31865Status::Ok()
+        : static_cast<ScriptedMax31865Transport *>(user)->readDrdy(*level);
+}
+
+bool drdyThatStaysHighEndsTheWait()
+{
+    // Group [sample], id 06. Two of the longest conversions plus one clock
+    // step: 55 or 66 ms for the first, 18 or 21 ms for a later one.
+    struct Vector
+    {
+        MAX31865Filter filter;
+        bool continuous;
+        uint32_t firstMs;
+        uint32_t laterMs;
+    };
+    static const Vector kVectors[] = {
+        {MAX31865Filter::Hz60, false, 111U, 0U},
+        {MAX31865Filter::Hz50, false, 133U, 0U},
+        {MAX31865Filter::Hz60, true, 74U, 37U},
+        {MAX31865Filter::Hz50, true, 88U, 43U}};
+    for (const Vector &vector : kVectors)
+    {
+        for (uint8_t mode = 0U; mode < 8U; ++mode)
+        {
+            const bool afterResult = (mode & 1U) != 0U;
+            const bool throughRecover = (mode & 2U) != 0U;
+            const bool throughPoll = (mode & 4U) != 0U;
+            if (afterResult && !vector.continuous)
+            {
+                continue;
+            }
+            gDrdyLineBroken = !afterResult;
+            DriverFixture fixture;
+            fixture.config.transport.readPin = breakableDrdy;
+            fixture.config.initialDeviceConfig.filter = vector.filter;
+            fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+            CHECK(fixture.begin().ok());
+            CHECK(fixture.scripted.device().enqueueSample(4100U));
+            CHECK((vector.continuous
+                       ? fixture.driver.startContinuous(100U)
+                       : fixture.driver.triggerSingleConversion(100U)).ok());
+            MAX31865Sample sample{};
+            if (afterResult)
+            {
+                fixture.scripted.advanceTimeMs(70U);
+                CHECK(fixture.driver.poll(sample).ok());
+                gDrdyLineBroken = true;
+            }
+            const uint64_t limitMs = fixture.scripted.timeUs() / 1000U +
+                (afterResult ? vector.laterMs : vector.firstMs);
+            const auto check = [&](uint64_t atMs) {
+                bool ready = false;
+                fixture.scripted.setTimeUs(atMs * 1000U);
+                const MAX31865Status status = throughPoll
+                    ? fixture.driver.poll(sample)
+                    : fixture.driver.dataReady(ready);
+                return ready ? MAX31865Error::Ok : status.code;
+            };
+            const MAX31865Error waiting = throughPoll
+                ? MAX31865Error::NoData
+                : MAX31865Error::Ok;
+            for (uint32_t before = 30U; before > 0U; --before)
+            {
+                CHECK_EQ(waiting, check(limitMs - before));
+            }
+            const uint32_t timeouts =
+                fixture.driver.health().drdyTimeoutCount;
+            CHECK_EQ(MAX31865Error::DrdyTimeout, check(limitMs));
+            CHECK_EQ(MAX31865Error::DrdyTimeout, check(limitMs + 1U));
+            CHECK_EQ(2U, fixture.driver.health().consecutiveFailures);
+            CHECK_EQ(timeouts + 2U, fixture.driver.health().drdyTimeoutCount);
+            CHECK_EQ(afterResult ? 1U : 0U, sample.sampleCounter);
+            CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+            CHECK_EQ(MAX31865Error::Busy,
+                     fixture.driver.startContinuous(100U).code);
+
+            // The next start works after stop() or recover().
+            fixture.scripted.resetLog();
+            CHECK((throughRecover ? fixture.driver.recover(20U)
+                                  : fixture.driver.stop(20U)).ok());
+            CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+            CHECK_EQ(timeouts + 2U, fixture.driver.health().drdyTimeoutCount);
+            gDrdyLineBroken = false;
+            CHECK(fixture.scripted.device().enqueueSample(4200U));
+            fixture.scripted.resetLog();
+            CHECK(fixture.driver.readOneShot(sample, 100U).ok());
+            CHECK_EQ(4200U, sample.rawCode);
+        }
+    }
+
+    // A blocking read ends with it too, and stop() does not need a poll.
+    gDrdyLineBroken = true;
+    DriverFixture blocking;
+    blocking.config.transport.readPin = breakableDrdy;
+    CHECK(blocking.begin().ok());
+    MAX31865Sample sample{};
+    uint64_t startUs = blocking.scripted.timeUs();
+    blocking.scripted.resetLog();
+    CHECK_EQ(MAX31865Error::DrdyTimeout,
+             blocking.driver.readOneShot(sample, 5000U).code);
+    CHECK(blocking.scripted.timeUs() - startUs < 115000U);
+    CHECK(blocking.driver.stop(20U).ok());
+    CHECK(blocking.driver.triggerSingleConversion(100U).ok());
+    startUs = blocking.scripted.timeUs();
+    blocking.scripted.resetLog();
+    CHECK(blocking.driver.stop(5000U).ok());
+    CHECK(blocking.scripted.timeUs() - startUs >= 110000U);
+    CHECK(blocking.scripted.timeUs() - startUs < 115000U);
+    CHECK(!blocking.scripted.device().conversionRunning());
+    return true;
+}
+
+bool drdyTimeoutHoldsWhenTheClockWraps()
+{
+    // 2^32 ms are 49.7 days. 25 days are more than half of it.
+    static constexpr uint64_t kDayUs = 86400000000U;
+    static constexpr uint64_t kWrapUs = 4294967296000U;
+    gDrdyLineBroken = true;
+    for (const bool continuous : {false, true})
+    {
+        DriverFixture fixture;
+        fixture.config.transport.readPin = breakableDrdy;
+        CHECK(fixture.begin().ok());
+        const auto start = [&]() {
+            CHECK(fixture.scripted.device().enqueueSample(4100U));
+            return (continuous ? fixture.driver.startContinuous(100U)
+                               : fixture.driver.triggerSingleConversion(100U))
+                .ok();
+        };
+        CHECK(start());
+        // The first poll comes late.
+        MAX31865Sample sample{};
+        fixture.scripted.advanceTimeUs(25U * kDayUs);
+        CHECK_EQ(MAX31865Error::DrdyTimeout, fixture.driver.poll(sample).code);
+        CHECK(fixture.driver.stop(20U).ok());
+
+        // The end stays the end, also when the clock reads as at the start.
+        CHECK(start());
+        const uint64_t startedUs = fixture.scripted.timeUs();
+        fixture.scripted.advanceTimeMs(120U);
+        CHECK_EQ(MAX31865Error::DrdyTimeout, fixture.driver.poll(sample).code);
+        fixture.scripted.setTimeUs(startedUs + kWrapUs);
+        CHECK_EQ(MAX31865Error::DrdyTimeout, fixture.driver.poll(sample).code);
+
+        // A result that comes after all is read, and the wait starts again.
+        gDrdyLineBroken = false;
+        fixture.scripted.resetLog();
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK_EQ(1U, sample.sampleCounter);
+        gDrdyLineBroken = true;
+        CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+    }
+    return true;
+}
+
+bool workingDrdyNeverTimesOut()
+{
+    for (const MAX31865Filter filter :
+         {MAX31865Filter::Hz60, MAX31865Filter::Hz50})
+    {
+        // From several polls per conversion to one poll per ten.
+        for (const uint32_t periodMs : {1U, 5U, 17U, 18U, 19U, 36U, 37U, 200U})
+        {
+            DriverFixture fixture;
+            fixture.config.initialDeviceConfig.filter = filter;
+            CHECK(fixture.begin().ok());
+            for (uint8_t queued = 0U; queued < 32U; ++queued)
+            {
+                CHECK(fixture.scripted.device().enqueueSample(4100U));
+            }
+            CHECK(fixture.driver.startContinuous(100U).ok());
+            MAX31865Sample sample{};
+            for (uint32_t atMs = 0U; atMs < 500U; atMs += periodMs)
+            {
+                fixture.scripted.resetLog();
+                fixture.scripted.advanceTimeMs(periodMs);
+                const MAX31865Status status = fixture.driver.poll(sample);
+                CHECK(status.ok() || status.code == MAX31865Error::NoData);
+            }
+            CHECK(sample.sampleCounter >= 2U);
+            CHECK_EQ(0U, fixture.driver.health().drdyTimeoutCount);
+        }
+    }
+    return true;
+}
+
+bool voltageFaultHidesTheDrdyTimeout()
+{
+    for (const bool continuous : {false, true})
+    {
+        DriverFixture fixture;
+        CHECK(fixture.begin().ok());
+        CHECK((continuous
+                   ? fixture.driver.startContinuous(100U)
+                   : fixture.driver.triggerSingleConversion(100U)).ok());
+        fixture.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        MAX31865Sample sample{};
+        for (uint8_t round = 0U; round < 10U; ++round)
+        {
+            fixture.scripted.advanceTimeMs(60U);
+            CHECK_EQ(MAX31865Error::DeviceFault,
+                     fixture.driver.poll(sample).code);
+        }
+        CHECK_EQ(0U, fixture.driver.health().drdyTimeoutCount);
+    }
+    return true;
+}
+
+bool stopAfterADrdyTimeoutChecksTheSettings()
+{
+    // No result can also mean that the chip restarted or is gone.
+    for (uint8_t mode = 0U; mode < 8U; ++mode)
+    {
+        const bool continuous = (mode & 1U) != 0U;
+        const bool gone = (mode & 2U) != 0U;
+        const bool polled = (mode & 4U) != 0U;
+        if (continuous && !polled)
+        {
+            continue; // stop() does not wait here, so it cannot notice.
+        }
+        gDrdyLineBroken = gone;
+        DriverFixture fixture;
+        fixture.config.transport.readPin = breakableDrdy;
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+        CHECK(fixture.begin().ok());
+        CHECK((continuous
+                   ? fixture.driver.startContinuous(100U)
+                   : fixture.driver.triggerSingleConversion(100U)).ok());
+        if (gone)
+        {
+            fixture.scripted.device().disconnectAfterFrames(0U);
+        }
+        else
+        {
+            fixture.scripted.device().powerOnReset();
+        }
+        fixture.scripted.advanceTimeMs(120U);
+        MAX31865Sample sample{};
+        CHECK(!polled || fixture.driver.poll(sample).code ==
+                             MAX31865Error::DrdyTimeout);
+        // No wait is left. A driver that waits fails here and does not fill
+        // the event log.
+        fixture.scripted.resetLog();
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.stop(20U).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK(!fixture.driver.health().configurationKnown);
+
+        fixture.scripted.device().reconnect();
+        CHECK(fixture.driver.recover(100U).ok());
+        MAX31865FaultThresholds thresholds{};
+        CHECK(fixture.driver.readFaultThresholdsRaw(thresholds, 100U).ok());
+        CHECK_EQ(1000U, thresholds.lowCode);
+
+        // The check belongs to this one timeout only.
+        fixture.scripted.resetLog();
+        CHECK(fixture.driver.stop(100U).ok());
+        CHECK_EQ(1U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.resetLog();
+        CHECK(fixture.driver.stop(100U).ok());
+        CHECK_EQ(1U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+    }
+    return true;
+}
+
+bool stopAfterADrdyTimeoutKeepsErrorsAndNewFaults()
+{
+    for (const bool writeFails : {true, false})
+    {
+        gDrdyLineBroken = true;
+        DriverFixture fixture;
+        fixture.config.transport.readPin = breakableDrdy;
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+        fixture.scripted.advanceTimeMs(120U);
+        fixture.scripted.resetLog();
+        if (writeFails)
+        {
+            // The fault check works, the idle write does not. The one-shot is
+            // over, so recover() starts with its settings and not with a wait.
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::Transfer, 2U, MAX31865Error::SpiTransferFailed)));
+            CHECK_EQ(MAX31865Error::SpiTransferFailed,
+                     fixture.driver.stop(20U).code);
+            CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+            fixture.scripted.resetLog();
+            fixture.scripted.clearFailures();
+            CHECK(fixture.driver.recover(20U).ok());
+            // Up to the first write it reads only CONFIG (00h).
+            uint8_t sent = 0U;
+            for (size_t index = 0U; sent == 0U; ++index)
+            {
+                const TransportEvent &event = fixture.scripted.event(index);
+                sent = event.kind == EventKind::Transfer ? event.tx[0] : 0U;
+            }
+            CHECK_EQ(0x80U, sent);
+            continue;
+        }
+        // A voltage fault after the timeout stops the converter. stop()
+        // clears it and then waits the whole time again.
+        MAX31865Sample sample{};
+        CHECK_EQ(MAX31865Error::DrdyTimeout, fixture.driver.poll(sample).code);
+        fixture.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.poll(sample).code);
+        fixture.scripted.device().setFaultInputs(0U);
+        const uint64_t startedUs = fixture.scripted.timeUs();
+        CHECK(fixture.driver.stop(200U).ok());
+        CHECK(fixture.scripted.timeUs() - startedUs >= 110000U);
     }
     return true;
 }
@@ -2633,6 +2957,16 @@ int main()
          stopThatCannotRestoreIdleEndsInFault},
         {"waits last whole clock steps plus one",
          waitsLastWholeClockStepsPlusOne},
+        {"DRDY that stays high ends the wait", drdyThatStaysHighEndsTheWait},
+        {"DRDY timeout holds when the clock wraps",
+         drdyTimeoutHoldsWhenTheClockWraps},
+        {"working DRDY never times out", workingDrdyNeverTimesOut},
+        {"voltage fault hides the DRDY timeout",
+         voltageFaultHidesTheDrdyTimeout},
+        {"stop after a DRDY timeout checks the settings",
+         stopAfterADrdyTimeoutChecksTheSettings},
+        {"stop after a DRDY timeout keeps errors and new faults",
+         stopAfterADrdyTimeoutKeepsErrorsAndNewFaults},
         {"later timeout keeps the earlier error",
          laterTimeoutKeepsTheEarlierError},
         {"sample vectors", sampleVectorsGiveEachConversionOnce},
