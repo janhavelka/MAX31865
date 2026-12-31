@@ -200,7 +200,9 @@ struct MAX31865Health
     /**
      * Saturating count of FAULT_STATUS reads that show a fault, also a repeated
      * one. Readiness checks and stop() count too, so without DRDY one faulted
-     * conversion can count twice: in the check and in the sample read.
+     * conversion can count twice: in the check and in the sample read. Raw
+     * register reads, probe() and the FFh of a missing chip do not count. A
+     * result with D0 set counts also if the fault status could not be read.
      */
     uint32_t faultObservationCount;
     uint32_t thresholdFaultObservationCount; ///< High/low threshold observations.

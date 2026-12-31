@@ -112,7 +112,10 @@ struct MAX31865BeginConfig
     /**
      * Step of transport.nowMs in ms: 1 for a real millisecond clock, 10 for
      * a 100 Hz tick count. At most 1000. Zero counts as 1. Conversion waits
-     * are rounded up to this step and last one step more.
+     * are rounded up to this step and last one step more. Every time limit must
+     * be longer than one step, or it can end at the next clock edge. A blocking
+     * one-shot needs its rounded wait plus two steps, for example 4000 ms with
+     * a step of 1000 ms.
      */
     uint32_t clockResolutionMs;
 };

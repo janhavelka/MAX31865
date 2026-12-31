@@ -2388,8 +2388,9 @@ void MAX31865::recordFaultObservation(
 
 MAX31865FaultStatus MAX31865::observeFaultStatus(uint8_t raw)
 {
-    // Every FAULT_STATUS read ends here, so each read that shows a fault
-    // counts once and only documented bits are kept.
+    // Every FAULT_STATUS read ends here, except raw reads, probe() and the FFh
+    // of a missing chip. So each read that shows a fault counts once and only
+    // documented bits are kept.
     const MAX31865FaultStatus observed = decodeFaultStatus(raw);
     _hasLastFaultStatus = true;
     _lastFaultStatus = observed.raw;

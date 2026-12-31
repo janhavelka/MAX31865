@@ -94,9 +94,11 @@ publication is explicitly authorized.
   up, for up to 25 days. After such a large step back the wait can end too
   early.
 - Every FAULT_STATUS read that shows a fault now counts in the fault
-  observation counters. Readiness checks counted only voltage faults, and
-  `stop()` missed its second read. Without DRDY a faulted conversion can
-  now count twice, in the check and in the sample read.
+  observation counters, except raw register reads and `probe()`. Readiness
+  checks counted only voltage faults, and `stop()` missed its second read. A
+  result with D0 set counts also if the fault status read failed. Without DRDY
+  a faulted conversion can now count twice, in the check and in the sample
+  read.
 - `lastFaultStatus` and the `detail` of `DeviceFault` hold only the documented
   bits D7:D2, also when the driver resolves a one-shot that it found running.
 - The Arduino adapter no longer lets the framework read up to three bytes

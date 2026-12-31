@@ -194,8 +194,8 @@ software reset command (pp. 7–8, 13–18).
 status. A mismatch or loss of CS control can still put the driver in `Fault`.
 The communication test writes the low threshold LSB and attempts to
 restore the byte and verify the desired image. `dumpRegisters()` can
-acknowledge the DRDY pin. It requires `Ready` and returns `Busy` during
-managed acquisition.
+acknowledge the DRDY pin. It requires `Ready` or `Fault` and returns `Busy`
+during managed acquisition.
 
 Pages 11 and 16 include equality at both thresholds. Page 21 repeats
 the inclusive high comparison. Figure 4 and Tables 10–12 (pp. 12, 22–23)

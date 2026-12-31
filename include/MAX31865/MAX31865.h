@@ -67,7 +67,7 @@ enum class MAX31865TrackingOutcome : uint8_t;
  * | writeRegister(), writeRegisterVerified() | setting | CONFIG without D6, D5 and D3:D1, thresholds | set the old value |
  * | restoreWritableDefaults() | setting (all), clears faults | only in Ready | applyConfiguration() |
  * | startContinuous(), triggerSingleConversion(), readOneShot() | setting (VBIAS, conversion), clears faults and the old result | settling time first | stop() |
- * | stop(), poll(), readSingle() | setting (idle VBIAS after a one-shot), clears the result | stop() waits for a one-shot | start again |
+ * | stop(), poll(), readSingle() | setting (idle VBIAS after a one-shot), clears the result, stop() also clears faults after a voltage fault | stop() waits for a one-shot | start again |
  * | clearFaults() | clears faults | only in Ready | none |
  * | runAutomaticFaultDetection(), runManualFaultDetection() | setting (VBIAS on, FORCE- open for a short time), clears faults | automatic only up to 100 us RC | ends by itself |
  * | registerReadbackTest() | setting (low threshold LSB for a short time) | only in Ready | ends by itself |
@@ -198,7 +198,8 @@ public:
         uint32_t timeoutMs);
     /**
      * @return Settings that recover() writes; legal in every state, zero I/O.
-     * They come from begin() or from the last setting call that returned Ok.
+     * They come from begin() or from the last setting call whose settings the
+     * chip confirmed. Such a call can still return an error of a later step.
      */
     MAX31865DeviceConfig desiredConfiguration() const;
     MAX31865Status configureMeasurement(
@@ -266,12 +267,13 @@ public:
      * the driver uses elapsed timing and the same D2 check. Output is
      * preserved on failure.
      * @note If DRDY stays high without D2, the wait ends with DrdyTimeout after
-     * two of the longest conversions plus one clock step. At 60/50 Hz that is
-     * 111/133 ms after the start of a one-shot, 74/88 ms after
-     * startContinuous() and 37/43 ms after the last read result. A readSample()
-     * that comes too early for a new result does not move this limit. It also
-     * ends poll(), readSingle() and readOneShot(). The state stays Converting
-     * until stop() or recover(). A result that still comes is read.
+     * two of the longest conversions plus one clock step. With a 1 ms clock and
+     * a 60/50 Hz notch that is 111/133 ms after the start of a one-shot,
+     * 74/88 ms after startContinuous() and 37/43 ms after the last read result.
+     * A readSample() that comes too early for a new result does not move this
+     * limit. It also ends poll(), readSingle() and readOneShot(). The state
+     * stays Converting until stop() or recover(). A result that still comes is
+     * read.
      */
     MAX31865Status dataReady(bool &out);
     /**

@@ -109,7 +109,8 @@ Use `max31865DefaultBeginConfig()` and replace every board-specific value:
 - `offlineThreshold`: nonzero passive-health failure streak threshold.
 - `clockResolutionMs`: step of the `nowMs` clock, 1 to 1000 ms. Zero counts
   as 1. A FreeRTOS tick count at 100 Hz needs 10. Conversion waits last the
-  time rounded up to whole steps plus one step.
+  time rounded up to whole steps plus one step. Use time limits longer than one
+  step, and for a blocking one-shot its wait plus two steps.
 
 The default PT100 profile uses the [MAX31865 data-sheet coefficients](DATASHEET_AUDIT.md),
 400 ohm RREF and a -200 to +850 degree C domain. PT1000 typically uses a
@@ -170,7 +171,7 @@ With a DRDY capability, the active-low pin is readiness-authoritative. A high
 level remains not ready after the maximum; the driver does not replace it with
 an elapsed guess. At or after that horizon, a FAULT_STATUS read can identify
 a latched D2 voltage fault. Otherwise the wait ends with `DrdyTimeout` after
-two of the longest conversions plus one clock step:
+two of the longest conversions plus one clock step. With a 1 ms clock:
 
 | Counted from | 60 Hz | 50 Hz |
 | --- | --- | --- |
