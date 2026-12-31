@@ -30,6 +30,9 @@ bool spanContains(uint8_t start, size_t length, uint8_t address)
 } // namespace
 
 Max31865DeviceModel::Max31865DeviceModel()
+    : _disconnectEnabled(false),
+      _framesUntilDisconnect(0U),
+      _idleByte(0U)
 {
     powerOnReset();
 }
@@ -144,6 +147,13 @@ MAX31865Status Max31865DeviceModel::transfer(
             static_cast<int32_t>(length));
     }
     _transferSeenWhileSelected = true;
+    if (_disconnectEnabled) {
+        if (_framesUntilDisconnect == 0U) {
+            memset(rx, _idleByte, length);
+            return MAX31865Status::Ok();
+        }
+        --_framesUntilDisconnect;
+    }
 
     const bool write = (tx[0] & max31865_cmd::WRITE_BIT) != 0U;
     const uint8_t start = static_cast<uint8_t>(
@@ -304,6 +314,20 @@ void Max31865DeviceModel::setRegisterReadOverride(
     _readOverrideValue = value;
     _readOverrideOccurrence = matchingOccurrence;
     _readOverrideSeen = 0U;
+}
+
+void Max31865DeviceModel::disconnectAfterFrames(
+    uint32_t frames,
+    uint8_t idleByte)
+{
+    _disconnectEnabled = true;
+    _framesUntilDisconnect = frames;
+    _idleByte = idleByte;
+}
+
+void Max31865DeviceModel::reconnect()
+{
+    _disconnectEnabled = false;
 }
 
 void Max31865DeviceModel::setAlternatingRegisterReadOverride(

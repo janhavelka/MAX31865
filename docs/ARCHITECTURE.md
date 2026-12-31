@@ -92,6 +92,11 @@ replaces the previous desired settings. If a partial write may have taken
 effect or verification fails, `health().configurationKnown` becomes false
 and the lifecycle enters `Fault`.
 
+If every desired byte is zero, the comparison cannot tell the chip from a
+silent bus. Only then the driver first writes AAh to the low threshold LSB
+and reads it back, while conversion and bias are off. A wrong answer gives
+`RegisterVerifyFailed`. This adds two frames to such a call.
+
 MAX31865 lacks an ID register, RESET pin, and software-reset command. `probe()`
 checks register consistency without writing and preserves counters and
 `lastOperationStatus()`. A mismatch or loss of CS control can still put the

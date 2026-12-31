@@ -2307,6 +2307,132 @@ bool settingsReadThatFindsOtherValuesEndsTrust()
     return true;
 }
 
+bool isPresenceWrite(const TransportEvent &event)
+{
+    return event.kind == EventKind::Transfer && event.length == 2U &&
+        event.tx[0] == 0x86U && event.tx[1] == 0xAAU;
+}
+
+bool allZeroSettingsNeedAnAnsweringChip()
+{
+    MAX31865DeviceConfig zero = max31865DefaultDeviceConfig();
+    zero.thresholds = {0U, 0U};
+
+    // A good chip with these settings starts, and the pattern is gone.
+    uint32_t framesUntilProof = 0U;
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        CHECK(fixture.begin().ok());
+        CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+        for (uint8_t address = 0x03U; address <= 0x06U; ++address)
+        {
+            CHECK_EQ(0U, fixture.scripted.device().registerValue(address));
+        }
+        for (size_t index = 0U; index < fixture.scripted.eventCount(); ++index)
+        {
+            const TransportEvent &event = fixture.scripted.event(index);
+            if (isPresenceWrite(event))
+            {
+                CHECK_EQ(0U, framesUntilProof);
+                // The readback is the next frame.
+                framesUntilProof = event.matchingOrdinal + 1U;
+            }
+        }
+        CHECK(framesUntilProof != 0U);
+        CHECK(fixture.scripted.device().enqueueSample(4100U));
+        MAX31865Sample sample{};
+        CHECK_EQ(MAX31865Error::DeviceFault,
+                 fixture.driver.readOneShot(sample, 200U).code);
+        CHECK_EQ(max31865_cmd::FAULT_HIGH_THRESHOLD, sample.faultStatus.raw);
+    }
+
+    // A bus that reads only zeros, from any frame up to the proof on.
+    for (uint32_t frames = 0U; frames < framesUntilProof; ++frames)
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        fixture.scripted.device().disconnectAfterFrames(frames);
+        const MAX31865Status status = fixture.begin();
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed, status.code);
+        CHECK_EQ(0x06AA00, status.detail);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK(!fixture.driver.health().configurationKnown);
+
+        // recover() from Fault, first without and then with the chip.
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.recover(100U).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        fixture.scripted.device().reconnect();
+        CHECK(fixture.driver.recover(100U).ok());
+        CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+
+        // The same from Ready, and for a setting call.
+        fixture.scripted.device().disconnectAfterFrames(0U);
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.recover(100U).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    }
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+        CHECK(fixture.begin().ok());
+        for (size_t index = 0U; index < fixture.scripted.eventCount(); ++index)
+        {
+            // Any other setting proves the chip by its own readback.
+            CHECK(!isPresenceWrite(fixture.scripted.event(index)));
+        }
+        fixture.scripted.device().disconnectAfterFrames(0U);
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.applyConfiguration(zero, 100U).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    }
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        fixture.config.initialDeviceConfig.filter = MAX31865Filter::Hz50;
+        CHECK(fixture.begin().ok());
+        for (size_t index = 0U; index < fixture.scripted.eventCount(); ++index)
+        {
+            CHECK(!isPresenceWrite(fixture.scripted.event(index)));
+        }
+    }
+
+    // A failed frame before, in or after the presence write keeps its code.
+    for (uint32_t frame = framesUntilProof - 2U; frame <= framesUntilProof;
+         ++frame)
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::Transfer, frame, MAX31865Error::SpiTransferFailed)));
+        CHECK_EQ(MAX31865Error::SpiTransferFailed, fixture.begin().code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    }
+    {
+        // The undefined D0 can read as one.
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        fixture.scripted.device().setRegisterReadOverride(
+            max31865_cmd::REG_LOW_FAULT_LSB, 0xABU);
+        CHECK(fixture.begin().ok());
+    }
+
+    // The bus is lost after recover() has seen the power-on image twice.
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+        fixture.scripted.device().powerOnReset();
+        fixture.scripted.device().disconnectAfterFrames(4U);
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.recover(200U).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    }
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -2407,6 +2533,8 @@ int main()
         {"inherited one-shot waits for the observed notch",
          inheritedOneShotWaitUsesTheObservedNotch},
         {"settings read that finds other values ends trust",
-         settingsReadThatFindsOtherValuesEndsTrust}};
+         settingsReadThatFindsOtherValuesEndsTrust},
+        {"all-zero settings need an answering chip",
+         allZeroSettingsNeedAnAnsweringChip}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

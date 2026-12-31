@@ -42,6 +42,10 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- A bus that reads only zeros no longer gives `Ready` if all desired settings
+  are zero (2- or 4-wire, 60 Hz, bias off, both thresholds 0). `begin()`,
+  `recover()` and setting calls then first write AAh to the low threshold
+  LSB and read it back. A good chip with these settings still starts.
 - A `stop()` that discarded a one-shot but could not write the idle CONFIG now
   ends in `Fault`. It stayed in `Converting`, and a later `readSample()` could
   report `Ready` with VBIAS still on. Call `recover()` instead of `stop()`.

@@ -44,6 +44,8 @@ static constexpr uint32_t kDeadlineClockQuantizationGuardMs = 1U;
 // one can resolve uncertain-command readiness and the second can discard that
 // proven result before the final idle CONFIG write outside the loop.
 static constexpr uint8_t kNoWaitStopPassLimit = 2U;
+// Any value with a nonzero D7:D1 works. D0 of this register is undefined.
+static constexpr uint8_t kPresencePattern = 0xAAU;
 
 void saturatingIncrement(uint32_t &value)
 {
@@ -1387,6 +1389,31 @@ MAX31865Status MAX31865::verifyDesiredImage(
     return MAX31865Status::Ok();
 }
 
+MAX31865Status MAX31865::provePresence(MAX31865OperationContext &operation)
+{
+    MAX31865Status status = writeRegistersInternal(
+        max31865_cmd::REG_LOW_FAULT_LSB, &kPresencePattern, 1U, operation);
+    uint8_t readBack = 0U;
+    if (status.ok())
+    {
+        status = readRegistersInternal(
+            max31865_cmd::REG_LOW_FAULT_LSB, &readBack, 1U, operation);
+    }
+    if (status.ok() &&
+        !persistentByteMatches(
+            max31865_cmd::REG_LOW_FAULT_LSB, readBack, kPresencePattern))
+    {
+        status = MAX31865Status::Error(
+            MAX31865Error::RegisterVerifyFailed,
+            "no chip answers the presence check",
+            static_cast<int32_t>(
+                (static_cast<uint32_t>(max31865_cmd::REG_LOW_FAULT_LSB) << 16U) |
+                (static_cast<uint32_t>(kPresencePattern) << 8U) |
+                readBack));
+    }
+    return status;
+}
+
 MAX31865Status MAX31865::applyConfigurationInternal(
     const MAX31865DeviceConfig &config,
     MAX31865OperationContext &operation)
@@ -1415,6 +1442,14 @@ MAX31865Status MAX31865::applyConfigurationInternal(
     status = writeRegistersInternal(
         max31865_cmd::REG_CONFIG, &safeConfig, 1U, operation);
     const bool safeConfigWritten = status.ok();
+    const uint8_t finalConfig = persistentConfigByte(
+        config, config.biasEnabled, false);
+    if (status.ok() && finalConfig == 0U && config.thresholds.highCode == 0U)
+    {
+        // The low threshold is not above the high one, so every byte is zero.
+        // A bus without a chip that reads zeros would pass the readback below.
+        status = provePresence(operation);
+    }
     if (status.ok())
     {
         status = writeRegistersInternal(
@@ -1423,8 +1458,6 @@ MAX31865Status MAX31865::applyConfigurationInternal(
             sizeof(thresholds),
             operation);
     }
-    const uint8_t finalConfig = persistentConfigByte(
-        config, config.biasEnabled, false);
     if (status.ok())
     {
         status = writeRegistersInternal(

@@ -57,6 +57,9 @@ public:
         uint8_t address,
         uint8_t value,
         uint32_t matchingOccurrence = 1U);
+    /** After this many frames every read gives idleByte and writes are lost. */
+    void disconnectAfterFrames(uint32_t frames, uint8_t idleByte = 0U);
+    void reconnect();
     void setAlternatingRegisterReadOverride(
         uint8_t address,
         uint8_t firstValue,
@@ -118,6 +121,10 @@ private:
     uint32_t _overwrittenConversionCount;
     uint32_t _rtdReadAcknowledgeCount;
     uint32_t _invalidFrameCount;
+
+    bool _disconnectEnabled;
+    uint32_t _framesUntilDisconnect;
+    uint8_t _idleByte;
 
     bool _readOverrideEnabled;
     uint8_t _readOverrideAddress;

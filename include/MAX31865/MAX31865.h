@@ -56,6 +56,13 @@ public:
      * @note `config.powerReadyDelayMs` is one explicit pre-protocol sleep and
      * is not charged to `config.defaultOperationTimeoutMs`; total begin wall
      * time can include that delay plus one bounded protocol deadline.
+     * @note The chip has no ID register. Ready proves that something kept the
+     * written settings, not that it is a MAX31865. If all settings are zero
+     * (2- or 4-wire, 60 Hz, bias off, both thresholds 0), a bus that reads only
+     * zeros looks the same. Each call that writes such settings therefore
+     * first writes AAh to the low threshold LSB and reads it back. A chip that
+     * is lost after this check stays unnoticed with these settings, also by
+     * probe() and readConfiguration().
      */
     MAX31865Status begin(const MAX31865BeginConfig &config);
     /** @brief Zero-I/O, idempotent unbind restoring constructor defaults. */
@@ -475,6 +482,7 @@ private:
         uint8_t config,
         const uint8_t thresholds[4]) const;
     MAX31865Status verifyDesiredImage(MAX31865OperationContext &operation);
+    MAX31865Status provePresence(MAX31865OperationContext &operation);
     MAX31865Status applyConfigurationInternal(
         const MAX31865DeviceConfig &config,
         MAX31865OperationContext &operation);

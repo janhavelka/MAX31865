@@ -6,6 +6,13 @@
 - MAX31865 has no device-ID register, hardware RESET pin, or software-reset
   command. `probe()` proves readable register consistency only, and
   `restoreWritableDefaults()` is not a silicon reset.
+- If all desired settings are zero (2- or 4-wire, 60 Hz, bias off, both
+  thresholds 0), a silent bus that reads zeros looks like the chip.
+  `begin()`, `recover()` and every setting call therefore first write AAh
+  to the low threshold LSB and read it back. This proves that a chip took a
+  write during this call, not which chip it is. A chip that is lost after
+  this check stays unnoticed: the last readback, `probe()` and
+  `readConfiguration()` also expect zeros.
 - The driver has one-sample freshness state, not a FIFO or queue. Accurate edge
   timestamps and lossless acquisition require application-owned DRDY capture,
   scheduling, and buffering.
