@@ -3282,6 +3282,190 @@ bool unknownEffectVectorsHoldForSettings()
     return true;
 }
 
+bool rawReadsWorkInFaultAndJudgeNothing()
+{
+    MAX31865RegisterDump dump[8]{};
+    size_t count = 0U;
+    uint8_t bytes[8]{};
+    uint8_t value = 0U;
+    MAX31865 unbound;
+    CHECK_EQ(MAX31865Error::NotInitialized,
+             unbound.readRegister(0U, value, 100U).code);
+
+    DriverFixture fixture;
+    fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+    CHECK(fixture.begin().ok());
+    // Other values in Ready: the raw read does not end the trust.
+    fixture.scripted.device().powerOnReset();
+    CHECK(fixture.driver.readRegisters(3U, bytes, 4U, 100U).ok());
+    CHECK_EQ(0xFFU, bytes[0]);
+    CHECK(fixture.driver.dumpRegisters(dump, 8U, count, 100U).ok());
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK(fixture.driver.health().configurationKnown);
+
+    // Busy during a conversion.
+    CHECK(fixture.driver.startContinuous(100U).ok());
+    fixture.scripted.resetLog();
+    CHECK_EQ(MAX31865Error::Busy,
+             fixture.driver.readRegister(0U, value, 100U).code);
+    CHECK_EQ(MAX31865Error::Busy,
+             fixture.driver.readRegisters(3U, bytes, 4U, 100U).code);
+    CHECK_EQ(MAX31865Error::Busy,
+             fixture.driver.dumpRegisters(dump, 8U, count, 100U).code);
+    CHECK_EQ(0U, fixture.scripted.eventCount());
+    CHECK(fixture.driver.stop(100U).ok());
+
+    CHECK(fixture.driver.invalidateDeviceState().ok());
+    fixture.scripted.resetLog();
+    count = 0U;
+    CHECK(fixture.driver.dumpRegisters(dump, 8U, count, 100U).ok());
+    CHECK_EQ(8U, count);
+    CHECK(fixture.driver.readRegisters(0U, bytes, 8U, 100U).ok());
+    for (uint8_t address = 0U; address < 8U; ++address)
+    {
+        const uint8_t live = fixture.scripted.device().registerValue(address);
+        CHECK(fixture.driver.readRegister(address, value, 100U).ok());
+        CHECK_EQ(live, value);
+        CHECK_EQ(live, bytes[address]);
+        CHECK_EQ(live, dump[address].value);
+    }
+    CHECK_EQ(0U, writeFrameCount(fixture.scripted));
+    CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    CHECK(!fixture.driver.health().configurationKnown);
+
+    // Every write stays closed.
+    fixture.scripted.resetLog();
+    const MAX31865DeviceConfig config = fixture.config.initialDeviceConfig;
+    MAX31865FaultStatus fault{};
+    MAX31865Sample sample{};
+    const MAX31865Status refused[] = {
+        fixture.driver.applyConfiguration(config, 100U),
+        fixture.driver.configureMeasurement(
+            MAX31865WireMode::FourWire, MAX31865Filter::Hz60, 100U),
+        fixture.driver.setBias(true, 100U),
+        fixture.driver.setWireMode(MAX31865WireMode::ThreeWire, 100U),
+        fixture.driver.setFilter(MAX31865Filter::Hz50, 100U),
+        fixture.driver.setFaultThresholdsRaw({0U, 1U}, 100U),
+        fixture.driver.setFaultThresholdsResistance(1.0F, 2.0F, 100U),
+        fixture.driver.setFaultThresholdsTemperature(1.0F, 2.0F, 100U),
+        fixture.driver.writeRegister(3U, 0x12U, 100U),
+        fixture.driver.writeRegisterVerified(3U, 0x12U, value, 100U),
+        fixture.driver.restoreWritableDefaults(100U),
+        fixture.driver.registerReadbackTest(value, 100U),
+        fixture.driver.startContinuous(100U),
+        fixture.driver.triggerSingleConversion(100U),
+        fixture.driver.readOneShot(sample, 100U),
+        fixture.driver.stop(100U),
+        fixture.driver.clearFaults(100U),
+        fixture.driver.runAutomaticFaultDetection(fault, 100U),
+        fixture.driver.runManualFaultDetection(fault, 100U)};
+    for (const MAX31865Status &status : refused)
+    {
+        CHECK(status.code == MAX31865Error::InvalidState ||
+              status.code == MAX31865Error::ConfigurationUnknown);
+    }
+    CHECK_EQ(0U, fixture.scripted.eventCount());
+
+    // A failed read leaves the output alone. An uncertain chip select is made
+    // high before the next frame, or the chip would take it as more data.
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::ChipSelectDeassert, 2U, MAX31865Error::ChipSelectFailed)));
+    value = 0x5AU;
+    CHECK_EQ(MAX31865Error::SpiTransferFailed,
+             fixture.driver.readRegister(3U, value, 100U).code);
+    CHECK_EQ(MAX31865Error::ChipSelectFailed,
+             fixture.driver.readRegister(3U, value, 100U).code);
+    CHECK_EQ(0x5AU, value);
+    fixture.scripted.resetLog();
+    fixture.scripted.clearFailures();
+    CHECK(fixture.driver.readRegister(3U, value, 100U).ok());
+    CHECK_EQ(EventKind::ChipSelectDeassert, fixture.scripted.event(1U).kind);
+    CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+
+    // The end of an armed one-shot is still waited for.
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+    const uint64_t armedUs = fixture.scripted.timeUs();
+    CHECK(fixture.driver.invalidateDeviceState().ok());
+    CHECK(fixture.driver.readRegisters(0U, bytes, 8U, 100U).ok());
+    fixture.scripted.resetLog();
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(fixture.scripted.timeUs() - armedUs >= 55000U);
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+
+    // A raw read of the result makes a wired DRDY high again. recover() then
+    // waits until nothing can run, and not longer.
+    DriverFixture wired(true);
+    CHECK(wired.begin().ok());
+    CHECK(wired.driver.triggerSingleConversion(100U).ok());
+    const uint64_t startUs = wired.scripted.timeUs();
+    wired.scripted.resetLog();
+    CHECK(wired.scripted.addFailure(makeFailure(
+        EventKind::ChipSelectDeassert, 1U, MAX31865Error::ChipSelectFailed)));
+    fault = {};
+    CHECK(!wired.driver.readFaultStatus(fault, 100U).ok());
+    CHECK_EQ(MAX31865State::Fault, wired.driver.state());
+    wired.scripted.advanceTimeMs(60U);
+    bool level = true;
+    CHECK(wired.scripted.device().readDrdy(level).ok());
+    CHECK(!level);
+    CHECK(wired.driver.dumpRegisters(dump, 8U, count, 100U).ok());
+    CHECK(wired.scripted.device().readDrdy(level).ok());
+    CHECK(level);
+    CHECK(wired.driver.recover(100U).ok());
+    CHECK_EQ(MAX31865State::Ready, wired.driver.state());
+    CHECK(wired.scripted.timeUs() - startUs <= 115000U);
+    return true;
+}
+
+bool sameSettings(const MAX31865DeviceConfig &a, const MAX31865DeviceConfig &b)
+{
+    return a.wireMode == b.wireMode && a.filter == b.filter &&
+        a.biasEnabled == b.biasEnabled &&
+        a.thresholds.lowCode == b.thresholds.lowCode &&
+        a.thresholds.highCode == b.thresholds.highCode;
+}
+
+bool desiredConfigurationIsReadableInEveryState()
+{
+    const MAX31865DeviceConfig first{
+        MAX31865WireMode::ThreeWire, MAX31865Filter::Hz50, true,
+        {1000U, 8500U}};
+    DriverFixture fixture;
+    const MAX31865 &driver = fixture.driver;
+    CHECK(sameSettings(max31865DefaultDeviceConfig(),
+                       driver.desiredConfiguration()));
+    fixture.config.initialDeviceConfig = first;
+    fixture.scripted.device().disconnectAfterFrames(0U);
+    CHECK(!fixture.begin().ok());
+    CHECK_EQ(MAX31865State::Fault, driver.state());
+    CHECK(sameSettings(first, driver.desiredConfiguration()));
+    fixture.scripted.device().reconnect();
+    CHECK(fixture.driver.recover(100U).ok());
+
+    // A setting that failed is not wanted, one that worked is.
+    MAX31865DeviceConfig second = first;
+    second.filter = MAX31865Filter::Hz60;
+    second.biasEnabled = false;
+    fixture.scripted.device().disconnectAfterFrames(0U);
+    CHECK(!fixture.driver.applyConfiguration(second, 100U).ok());
+    CHECK_EQ(MAX31865State::Fault, driver.state());
+    CHECK(sameSettings(first, driver.desiredConfiguration()));
+    fixture.scripted.device().reconnect();
+    CHECK(fixture.driver.recover(100U).ok());
+    CHECK(fixture.driver.applyConfiguration(second, 100U).ok());
+    CHECK(fixture.driver.startContinuous(100U).ok());
+    fixture.scripted.resetLog();
+    CHECK(sameSettings(second, driver.desiredConfiguration()));
+    CHECK_EQ(0U, fixture.scripted.eventCount());
+    fixture.driver.end();
+    CHECK(sameSettings(max31865DefaultDeviceConfig(),
+                       driver.desiredConfiguration()));
+    return true;
+}
+
 bool healthVectorsCountFailuresInARow()
 {
     // Group [health], ids 01 and 02.
@@ -3464,6 +3648,9 @@ int main()
         {"two drivers", twoDriversDoNotInfluenceEachOther},
         {"job end vectors", jobEndVectorsKeepTheFirstResult},
         {"unknown effect vectors", unknownEffectVectorsHoldForSettings},
+        {"raw reads work in Fault", rawReadsWorkInFaultAndJudgeNothing},
+        {"desired configuration is readable in every state",
+         desiredConfigurationIsReadableInEveryState},
         {"health vectors", healthVectorsCountFailuresInARow}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

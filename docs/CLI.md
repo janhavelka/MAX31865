@@ -86,7 +86,7 @@ Only use `fault-auto confirm` with a fitted and configured RC of at most 100 µs
 | `fault-auto` | `confirm` | Run a fresh automatic cycle; rejected when RC > 100 us. |
 | `fault-manual` | `confirm` | Run the fully timed two-step manual fault cycle. |
 | `thresholds` | `get raw\|ohms\|c` or `set raw\|ohms\|c low high confirm` | Read or set low and high thresholds. Verify equality behavior on hardware. |
-| `reg` | `read addr [length]`, `dump`, `write addr value confirm`, `verify addr value confirm`, `test confirm`, or `defaults confirm` | Validated Ready-only register diagnostics; an explicit span is bounded within 00h..07h. |
+| `reg` | `read addr [length]`, `dump`, `write addr value confirm`, `verify addr value confirm`, `test confirm`, or `defaults confirm` | Validated register diagnostics. Reads and `dump` work in `Ready` and `Fault`, everything else only in `Ready`. An explicit span is bounded within 00h..07h. |
 | `convert` | `code n`, `resistance ohms`, or `temperature c` | Run local status-returning conversion helpers. |
 
 Integer input accepts the command parser's C-style base notation where

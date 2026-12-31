@@ -70,7 +70,8 @@ enum class MAX31865TrackingOutcome : uint8_t;
  * | clearFaults() | clears faults | only in Ready | none |
  * | runAutomaticFaultDetection(), runManualFaultDetection() | setting (VBIAS on, FORCE- open for a short time), clears faults | automatic only up to 100 us RC | ends by itself |
  * | registerReadbackTest() | setting (low threshold LSB for a short time) | only in Ready | ends by itself |
- * | readSample(), readRegister(), readRegisters(), dumpRegisters() | clears DRDY if 01h or 02h is read, no write | | none |
+ * | readSample() | clears DRDY, no write | not in Fault | none |
+ * | readRegister(), readRegisters(), dumpRegisters() | clears DRDY if 01h or 02h is read, no write | only in Ready or Fault | none |
  * | dataReady(), probe(), readConfiguration(), readFaultStatus(), readFaultThresholdsRaw(), readFaultThresholdsResistance(), readFaultThresholdsTemperature() | read | | |
  * | invalidateDeviceState(), setOfflineThreshold(), setRtdConfig() | cached, no traffic | | |
  */
@@ -171,9 +172,9 @@ public:
      * @note Call it after the chip lost power or could have, also while a
      * conversion is armed. It performs no callback. The state becomes Fault,
      * the cached fault status is dropped and an armed conversion is given up.
-     * Only probe(), recover() and end() continue. If a one-shot was armed,
-     * recover() first waits until it is over, because a chip that did not
-     * restart is still converting.
+     * Only probe(), the raw reads, recover() and end() continue. If a one-shot
+     * was armed, recover() first waits until it is over, because a chip that
+     * did not restart is still converting.
      */
     MAX31865Status invalidateDeviceState();
 
@@ -193,6 +194,11 @@ public:
     MAX31865Status readConfiguration(
         MAX31865Settings &out,
         uint32_t timeoutMs);
+    /**
+     * @return Settings that recover() writes; legal in every state, zero I/O.
+     * They come from begin() or from the last setting call that returned Ok.
+     */
+    MAX31865DeviceConfig desiredConfiguration() const;
     MAX31865Status configureMeasurement(
         MAX31865WireMode wireMode,
         MAX31865Filter filter,
@@ -392,7 +398,15 @@ public:
         uint32_t timeoutMs);
     /** @} */
 
-    /** @name Validated register diagnostics, legal only in Ready. */
+    /**
+     * @name Register diagnostics
+     * The three raw reads are legal in Ready and Fault, every other call only
+     * in Ready. A raw read returns what the bus gives and judges nothing: it
+     * changes neither the state nor `configurationKnown`. In Fault the values
+     * prove nothing about the settings, and only recover() leaves this state.
+     * If a read of 01h or 02h takes the result of an armed one-shot, recover()
+     * waits up to two conversion times from its start.
+     */
     /** @{ */
     /**
      * @brief Read one register for diagnostics.
@@ -448,7 +462,7 @@ public:
     /**
      * @brief Read all eight registers and build a named dump transactionally.
      * @warning Reading RTD address 01h/02h acknowledges DRDY and can consume a
-     * pending readiness indication. This method is therefore Ready-only.
+     * pending readiness indication. During a conversion it returns Busy.
      */
     MAX31865Status dumpRegisters(
         MAX31865RegisterDump *out,
@@ -497,6 +511,7 @@ private:
     MAX31865Status validateTimeout(uint32_t timeoutMs, bool allowZero) const;
     MAX31865Status requireReady() const;
     MAX31865Status requireOperational() const;
+    MAX31865Status requireRawRead() const;
 
     MAX31865OperationContext makeOperation(uint32_t timeoutMs) const;
     MAX31865OperationContext beginCleanup(

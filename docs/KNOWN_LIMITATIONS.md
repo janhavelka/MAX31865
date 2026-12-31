@@ -52,8 +52,8 @@
   after the physical condition clears. During one-shot cleanup, `stop()`
   can clear the latch and wait another full conversion interval.
 - Raw reads covering RTD register 01h or 02h and `dumpRegisters()` can
-  acknowledge DRDY high. These diagnostics require `Ready` and return
-  `Busy` during managed acquisition.
+  acknowledge DRDY high. Raw reads return `Busy` during managed acquisition.
+  In `Fault` they show what the bus gives, not that a chip answers.
 - Check `SPI.begin()` before binding. Arduino SPI cannot report wire-level
   failure or cancel an in-flight transfer. The [framework lock and transfer](ARDUINO.md)
   can outlast the driver's deadline.

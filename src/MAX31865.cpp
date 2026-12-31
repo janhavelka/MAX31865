@@ -767,6 +767,14 @@ MAX31865Status MAX31865::requireOperational() const
     return MAX31865Status::Ok();
 }
 
+MAX31865Status MAX31865::requireRawRead() const
+{
+    // A raw read judges nothing, so it needs no trusted settings.
+    return _state == MAX31865State::Fault
+        ? MAX31865Status::Ok()
+        : requireReady();
+}
+
 MAX31865OperationContext MAX31865::makeOperation(uint32_t timeoutMs) const
 {
     MAX31865OperationContext operation{};
@@ -2314,6 +2322,11 @@ MAX31865Status MAX31865::setRtdConfig(const MAX31865RtdConfig &config)
     }
     _lastOperation = status;
     return status;
+}
+
+MAX31865DeviceConfig MAX31865::desiredConfiguration() const
+{
+    return _desiredConfig;
 }
 
 MAX31865RtdConfig MAX31865::rtdConfig() const
@@ -4312,7 +4325,7 @@ MAX31865Status MAX31865::readRegister(
     uint8_t &out,
     uint32_t timeoutMs)
 {
-    MAX31865Status status = requireReady();
+    MAX31865Status status = requireRawRead();
     if (status.ok())
     {
         status = validateTimeout(timeoutMs, true);
@@ -4339,7 +4352,7 @@ MAX31865Status MAX31865::readRegisters(
     size_t length,
     uint32_t timeoutMs)
 {
-    MAX31865Status status = requireReady();
+    MAX31865Status status = requireRawRead();
     if (status.ok())
     {
         status = validateTimeout(timeoutMs, length == 1U);
@@ -4439,7 +4452,7 @@ MAX31865Status MAX31865::dumpRegisters(
     size_t &count,
     uint32_t timeoutMs)
 {
-    MAX31865Status status = requireReady();
+    MAX31865Status status = requireRawRead();
     if (status.ok())
     {
         status = validateTimeout(timeoutMs, false);

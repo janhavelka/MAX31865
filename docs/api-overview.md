@@ -215,16 +215,22 @@ a single threshold-code edge without hardware verification.
 
 ## Register diagnostics
 
-Validated raw access is Ready-only and intended for diagnostics. Raw CONFIG
-writes reject automatic conversion (D6), one-shot (D5), fault detection
-(D3:D2) and fault clear (D1). Use typed operations for those actions.
+Raw access is for diagnostics. `readRegister()`, `readRegisters()` and
+`dumpRegisters()` work in `Ready` and in `Fault`. They change neither the state
+nor `configurationKnown`. To compare the chip with the wanted settings, read
+00h and 03h to 06h and compare them with `desiredConfiguration()`, which needs
+no transfer and works in every state. Ignore D0 of each threshold LSB. All
+writes are Ready-only. Raw CONFIG writes reject automatic conversion (D6),
+one-shot (D5), fault detection (D3:D2) and fault clear (D1). Use typed
+operations for those actions.
 `restoreWritableDefaults()` restores the defined writable fields to their
 power-on values and requests a fault clear. Threshold LSB D0 can differ
 from the power-on byte. A persistent voltage fault can reassert D2.
 
 Reading RTD addresses 01h/02h is the documented DRDY-high acknowledgement.
-Consequently, `dumpRegisters()` consumes a pending readiness indication and is
-Ready-only. `readConfiguration()` avoids that side effect by reading CONFIG and
+Consequently, `dumpRegisters()` consumes a pending readiness indication, and
+raw reads return `Busy` during a conversion. `readConfiguration()` is Ready-only
+and avoids that side effect by reading CONFIG and
 threshold registers in separate transactions. It returns the live values with
 `Ok`. If they differ from the desired settings, for example after a chip reset,
 it also enters `Fault`, so no conversion starts with the wrong thresholds.

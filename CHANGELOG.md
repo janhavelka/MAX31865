@@ -32,6 +32,11 @@ publication is explicitly authorized.
   whole steps plus one step. The default is 1 ms with the same waits as before.
 - `MAX31865_SAMPLE_FLAG_MAY_BE_OLD` marks every frame from `readSample()`,
   which checks no readiness.
+- `readRegister()`, `readRegisters()` and `dumpRegisters()` also work in
+  `Fault`, to find the cause. They change neither the state nor the trust in
+  the settings. Writes stay closed until `recover()`.
+- `desiredConfiguration()` returns the settings that `recover()` writes. It
+  needs no transfer and works in every state.
 - The API overview shows how to read other resistors and thermistors, and the
   limitations say what a chip restart looks like in continuous mode.
 - `MAX31865.h` states the longest time of a call and has one table with the
