@@ -1604,7 +1604,7 @@ bool stuckSpiResponseCannotProveReset()
         const uint64_t startUs = fixture.scripted.timeUs();
         const MAX31865Status status = fixture.driver.recover(20U);
         CHECK_EQ(response == 0x00U ? MAX31865Error::OperationTimeout
-                                  : MAX31865Error::DeviceFault,
+                                  : MAX31865Error::RegisterVerifyFailed,
                  status.code);
         CHECK(fixture.scripted.timeUs() - startUs <= 20000U);
         CHECK(fixture.driver.state() != MAX31865State::Ready);
@@ -1885,7 +1885,8 @@ bool oneShotStartsAtTheLateChipSelectEdge()
 
 bool unreportedChipRestartInContinuousModeGivesNoValue()
 {
-    // Nothing in the chip shows a restart, so the state stays Converting.
+    // Nothing in the chip shows a restart. Without DRDY the frame 0000h starts
+    // a comparison of the settings. With DRDY no frame is read.
     for (const bool hasDrdy : {false, true})
     {
         DriverFixture fixture(hasDrdy);
@@ -1897,11 +1898,15 @@ bool unreportedChipRestartInContinuousModeGivesNoValue()
         for (uint8_t round = 0U; round < 5U; ++round)
         {
             fixture.scripted.advanceTimeMs(60U);
-            CHECK_EQ(!hasDrdy ? MAX31865Error::ConversionOutOfRange
-                     : round == 0U ? MAX31865Error::NoData
-                                   : MAX31865Error::DrdyTimeout,
+            CHECK_EQ(hasDrdy
+                         ? (round == 0U ? MAX31865Error::NoData
+                                        : MAX31865Error::DrdyTimeout)
+                         : (round == 0U ? MAX31865Error::RegisterVerifyFailed
+                                        : MAX31865Error::ConfigurationUnknown),
                      fixture.driver.poll(sample).code);
-            CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+            CHECK_EQ(hasDrdy ? MAX31865State::Converting
+                             : MAX31865State::Fault,
+                     fixture.driver.state());
         }
         CHECK_EQ(0U, sample.sampleCounter);
         CHECK(fixture.driver.invalidateDeviceState().ok());
@@ -1912,6 +1917,285 @@ bool unreportedChipRestartInContinuousModeGivesNoValue()
         CHECK(fixture.driver.poll(sample).ok());
         CHECK_EQ(8192U, sample.rawCode);
     }
+    return true;
+}
+
+bool missingChipEndsTheTrust()
+{
+    // A line that nobody drives reads high or low. Each call must notice it
+    // with its first result. A high line also shows in the fault status.
+    enum Call : uint8_t { Poll, OneShot, LostOneShot, FaultStatus, Start };
+    for (const uint8_t idle : {uint8_t{0xFFU}, uint8_t{0x00U}})
+    {
+        for (const bool hasDrdy : {false, true})
+        {
+            for (const Call call : {Poll, OneShot, LostOneShot, FaultStatus, Start})
+            {
+                if (idle == 0x00U &&
+                    (call == FaultStatus || call == Start ||
+                     (call == OneShot && hasDrdy)))
+                {
+                    // Zeros look like "no fault". A start that nobody hears
+                    // gives no low DRDY, so that wait ends with DrdyTimeout.
+                    continue;
+                }
+                DriverFixture fixture(hasDrdy);
+                fixture.config.initialDeviceConfig.thresholds = {1000U, 7000U};
+                CHECK(fixture.begin().ok());
+                if (call == Poll)
+                {
+                    CHECK(fixture.driver.startContinuous(100U).ok());
+                }
+                if (call == LostOneShot)
+                {
+                    CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+                }
+                fixture.scripted.advanceTimeMs(60U);
+                fixture.scripted.device().disconnectAfterFrames(0U, idle);
+                fixture.scripted.resetLog();
+                MAX31865Sample sample{};
+                sample.sampleCounter = 77U;
+                MAX31865FaultStatus fault{};
+                const MAX31865Status status =
+                    call == Poll ? fixture.driver.poll(sample)
+                    : call == OneShot ? fixture.driver.readOneShot(sample, 200U)
+                    : call == LostOneShot
+                    ? fixture.driver.readSingle(sample, 200U)
+                    : call == FaultStatus
+                    ? fixture.driver.readFaultStatus(fault, 100U)
+                    : fixture.driver.startContinuous(100U);
+                CHECK_EQ(MAX31865Error::RegisterVerifyFailed, status.code);
+                // CONFIG as it was read.
+                CHECK(call == Start || status.detail == idle);
+                const MAX31865Health health = fixture.driver.health();
+                CHECK_EQ(MAX31865State::Fault, health.state);
+                CHECK_EQ(MAX31865DriverState::OFFLINE, health.driverState);
+                CHECK(!health.configurationKnown);
+                CHECK_EQ(77U, sample.sampleCounter);
+                CHECK(!fault.any());
+                CHECK(idle != 0x00U || health.droppedSampleCount == 1U);
+                CHECK_EQ(0U, health.sampleFrameSuccessCount);
+
+                // The missing chip lets no call end in Ready.
+                CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                         fixture.driver.recover(200U).code);
+                CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+                CHECK_EQ(MAX31865Error::ConfigurationUnknown,
+                         fixture.driver.stop(100U).code);
+                fixture.scripted.device().reconnect();
+                CHECK(fixture.driver.recover(200U).ok());
+                CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+                CHECK(fixture.scripted.device().enqueueSample(4200U));
+                CHECK(fixture.driver.readOneShot(sample, 200U).ok());
+                CHECK_EQ(4200U, sample.rawCode);
+            }
+        }
+    }
+    return true;
+}
+
+bool restartWithoutDrdyEndsTheTrust()
+{
+    // The last curve gives -128 degrees for code 0, so the frame of a restarted
+    // chip would pass as a value.
+    for (uint8_t mode = 0U; mode < 6U; ++mode)
+    {
+        const bool continuous = (mode & 1U) != 0U;
+        DriverFixture fixture(false);
+        if (mode < 2U)
+        {
+            fixture.config.initialDeviceConfig.thresholds = {1000U, 7000U};
+        }
+        else if (mode >= 4U)
+        {
+            fixture.config.rtd.referenceResistorOhms = 10000.0F;
+            fixture.config.rtd.nominalResistanceOhms = 5000.0F;
+            fixture.config.rtd.coefficients = {0.0078125F, 0.0F, 0.0F};
+            fixture.config.rtd.minimumTemperatureC = -128.0F;
+            fixture.config.rtd.maximumTemperatureC = 100.0F;
+        }
+        CHECK(fixture.begin().ok());
+        CHECK((continuous
+                   ? fixture.driver.startContinuous(100U)
+                   : fixture.driver.triggerSingleConversion(100U)).ok());
+        fixture.scripted.advanceTimeMs(20U);
+        fixture.scripted.device().powerOnReset();
+        fixture.scripted.advanceTimeMs(60U);
+
+        // An error of the comparison itself says nothing about the settings.
+        MAX31865Sample sample{};
+        if (continuous)
+        {
+            fixture.scripted.resetLog();
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::LockBus, 3U, MAX31865Error::BusLockTimeout)));
+            CHECK_EQ(MAX31865Error::BusLockTimeout,
+                     fixture.driver.poll(sample).code);
+            CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+            CHECK(fixture.driver.health().configurationKnown);
+            CHECK_EQ(1U, fixture.driver.health().droppedSampleCount);
+            fixture.scripted.advanceTimeMs(60U);
+        }
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.poll(sample).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK_EQ(0U, sample.flags);
+        CHECK(!fixture.driver.readOneShot(sample, 200U).ok());
+        CHECK(fixture.driver.recover(200U).ok());
+
+        // stop() throws the result of a one-shot away, but looks at it.
+        // recover() restores the settings at once.
+        for (const bool stopped : {true, false})
+        {
+            CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+            fixture.scripted.device().powerOnReset();
+            fixture.scripted.advanceTimeMs(60U);
+            if (stopped && mode < 2U)
+            {
+                CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                         fixture.driver.stop(100U).code);
+                CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+            }
+            CHECK(fixture.driver.recover(100U).ok());
+            CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+        }
+    }
+    return true;
+}
+
+uint8_t gZeroFrames = 0U;
+
+// The model marks code 0 as a low-threshold fault. This gives a plain zero.
+MAX31865Status zeroRtdTransfer(
+    void *user, const uint8_t *tx, uint8_t *rx, size_t length,
+    uint32_t timeoutMs)
+{
+    const MAX31865Status status =
+        static_cast<ScriptedMax31865Transport *>(user)->transfer(
+            tx, rx, length, timeoutMs);
+    if (tx[0] == max31865_cmd::REG_RTD_MSB && gZeroFrames != 0U)
+    {
+        --gZeroFrames;
+        memset(rx, 0, length);
+    }
+    return status;
+}
+
+bool goodChipKeepsTheTrustWithIdleLineAnswers()
+{
+    for (const bool hasDrdy : {false, true})
+    {
+        for (const bool continuous : {false, true})
+        {
+            // An open sensor gives FFFFh, but not FFh in the fault status. A
+            // shorted one gives a low code. No frame is added, also by stop().
+            MAX31865Sample sample{};
+            MAX31865Status status{};
+            for (const bool open : {true, false})
+            {
+                const uint32_t frames =
+                    1U + (hasDrdy ? 0U : 1U) + (continuous ? 0U : 1U);
+                DriverFixture sensor(hasDrdy);
+                CHECK(sensor.begin().ok());
+                for (uint8_t queued = 0U; queued < 2U; ++queued)
+                {
+                    CHECK(sensor.scripted.device().enqueueSample(
+                        open ? 0x7FFFU : 1U,
+                        open ? max31865_cmd::FAULT_HIGH_THRESHOLD : 0U));
+                }
+                const auto start = [&]() {
+                    const MAX31865Status started = continuous
+                        ? sensor.driver.startContinuous(100U)
+                        : sensor.driver.triggerSingleConversion(100U);
+                    sensor.scripted.advanceTimeMs(60U);
+                    sensor.scripted.resetLog();
+                    return started;
+                };
+                CHECK(start().ok());
+                status = sensor.driver.poll(sample);
+                CHECK_EQ(open ? MAX31865Error::DeviceFault
+                              : MAX31865Error::ConversionOutOfRange,
+                         status.code);
+                CHECK_EQ(open ? 0x80 : 0, status.detail);
+                CHECK_EQ(frames + (open ? 1U : 0U),
+                         sensor.scripted.matchingEventCount(
+                             EventKind::Transfer));
+                CHECK_EQ(MAX31865DriverState::READY,
+                         sensor.driver.health().driverState);
+                CHECK(sensor.driver.stop(100U).ok());
+                CHECK(start().ok());
+                CHECK(sensor.driver.stop(100U).ok());
+                // CONFIG, for a one-shot also the discarded result, and
+                // without DRDY the fault status.
+                CHECK_EQ(continuous ? 1U : hasDrdy ? 2U : 3U,
+                         sensor.scripted.matchingEventCount(
+                             EventKind::Transfer));
+            }
+
+            // Both idle bytes from a chip that holds its settings.
+            DriverFixture fixture(hasDrdy);
+            fixture.config.transport.transfer = zeroRtdTransfer;
+            CHECK(fixture.begin().ok());
+            CHECK((continuous
+                       ? fixture.driver.startContinuous(100U)
+                       : fixture.driver.triggerSingleConversion(100U)).ok());
+            MAX31865FaultStatus fault{};
+            uint32_t count = 0U;
+            for (const uint8_t raw :
+                 {uint8_t{0xFFU}, uint8_t{0xFCU}, uint8_t{0xFFU}})
+            {
+                fixture.scripted.device().setRegisterReadOverride(
+                    max31865_cmd::REG_FAULT_STATUS, raw);
+                fixture.scripted.resetLog();
+                status = fixture.driver.readFaultStatus(fault, 100U);
+                CHECK_EQ(MAX31865Error::DeviceFault, status.code);
+                CHECK_EQ(0xFC, status.detail);
+                CHECK_EQ(raw == 0xFFU ? 3U : 1U,
+                         fixture.scripted.matchingEventCount(
+                             EventKind::Transfer));
+                ++count;
+                CHECK_EQ(count, fixture.driver.health().faultObservationCount);
+                CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+                CHECK(fixture.driver.health().configurationKnown);
+            }
+            CHECK(fixture.driver.recover(300U).ok());
+            CHECK((continuous
+                       ? fixture.driver.startContinuous(100U)
+                       : fixture.driver.triggerSingleConversion(100U)).ok());
+            fixture.scripted.advanceTimeMs(60U);
+            gZeroFrames = 1U;
+            CHECK_EQ(MAX31865Error::ConversionOutOfRange,
+                     fixture.driver.poll(sample).code);
+            CHECK_EQ(0U, gZeroFrames);
+            CHECK_EQ(continuous ? MAX31865State::Converting
+                                : MAX31865State::Ready,
+                     fixture.driver.state());
+            CHECK(fixture.driver.health().configurationKnown);
+        }
+    }
+
+    // A fault cycle has VBIAS on, although the desired idle setting is off.
+    DriverFixture cycle;
+    CHECK(cycle.begin().ok());
+    cycle.scripted.device().setRegisterReadOverride(
+        max31865_cmd::REG_FAULT_STATUS, 0xFFU);
+    MAX31865FaultStatus fault{};
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             cycle.driver.runAutomaticFaultDetection(fault, 100U).code);
+    CHECK_EQ(0xFCU, fault.raw);
+    CHECK_EQ(MAX31865State::Ready, cycle.driver.state());
+
+    // With unknown settings nothing is compared, so recover() goes on.
+    DriverFixture lost;
+    CHECK(lost.begin().ok());
+    CHECK(lost.driver.triggerSingleConversion(100U).ok());
+    CHECK(lost.driver.invalidateDeviceState().ok());
+    lost.scripted.device().powerOnReset();
+    lost.scripted.advanceTimeMs(60U);
+    lost.scripted.device().setRegisterReadOverride(
+        max31865_cmd::REG_FAULT_STATUS, 0xFFU);
+    CHECK(lost.driver.recover(200U).ok());
+    CHECK_EQ(MAX31865State::Ready, lost.driver.state());
     return true;
 }
 
@@ -3024,6 +3308,10 @@ int main()
          oneShotStartsAtTheLateChipSelectEdge},
         {"unreported restart in continuous mode",
          unreportedChipRestartInContinuousModeGivesNoValue},
+        {"missing chip ends the trust", missingChipEndsTheTrust},
+        {"restart without DRDY ends the trust", restartWithoutDrdyEndsTheTrust},
+        {"good chip keeps the trust with idle line answers",
+         goodChipKeepsTheTrustWithIdleLineAnswers},
         {"failed one-shot discard remains recoverable",
          failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle},
         {"every fault status read counts once",

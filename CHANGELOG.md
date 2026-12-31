@@ -57,11 +57,21 @@ publication is explicitly authorized.
   distinguishes register checks from temperature readings. The guides
   explain the examples' 1000 µs filter RC, the driver's 100 µs automatic
   fault-cycle cutoff and how to stop acquisition before unbinding.
-
 - Bus lock errors no longer count towards `OFFLINE`, because nothing reached
   the chip. `DeviceFault` now clears the failures in a row instead of adding
   one, because its transfers were good. `trackedSuccessCount` and `lastOkMs`
   include such calls.
+- A missing chip now gives `RegisterVerifyFailed` and ends in `Fault`, which is
+  `OFFLINE`. Without DRDY this is also true for a chip that restarted. The
+  application must then call `recover()` and start again. Before, reads
+  returned `DeviceFault` or `ConversionOutOfRange` for as long as the chip was
+  gone, the state stayed `Ready` or `Converting`, and a one-shot after a
+  restart could run with the power-on thresholds. The driver compares the
+  settings only after a result 0000h or a fault byte FFh, so normal reads send
+  the same frames as before. With wired DRDY and a line that reads zeros, the
+  read ends with `DrdyTimeout` and `stop()` then notices the missing chip.
+  `begin()` and `recover()` also return `RegisterVerifyFailed` for a line that
+  stays high.
 
 ### Fixed
 

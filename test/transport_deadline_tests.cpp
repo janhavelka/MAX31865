@@ -2859,9 +2859,10 @@ bool lostChipNeverLooksLikeAMeasurement()
     {
         DriverFixture absent;
         absent.scripted.device().disconnectAfterFrames(0U, idle);
-        CHECK(!absent.begin().ok());
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed, absent.begin().code);
         CHECK_EQ(MAX31865State::Fault, absent.driver.state());
-        CHECK(!absent.driver.recover(100U).ok());
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 absent.driver.recover(100U).code);
 
         DriverFixture fixture;
         CHECK(fixture.begin().ok());
@@ -2869,9 +2870,20 @@ bool lostChipNeverLooksLikeAMeasurement()
         MAX31865Sample sample{};
         CHECK(!fixture.driver.readSample(sample).ok());
         CHECK((sample.flags & MAX31865_SAMPLE_FLAG_DATA_VALID) == 0U);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        fixture.scripted.device().reconnect();
+        CHECK(fixture.driver.recover(100U).ok());
+        fixture.scripted.device().disconnectAfterFrames(0U, idle);
         MAX31865FaultStatus fault{};
         // Zeros are a valid "no fault". The header says so.
         CHECK_EQ(idle == 0U, fixture.driver.readFaultStatus(fault, 100U).ok());
+        if (idle != 0U)
+        {
+            CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+            fixture.scripted.device().reconnect();
+            CHECK(fixture.driver.recover(100U).ok());
+            fixture.scripted.device().disconnectAfterFrames(0U, idle);
+        }
         float ohms = 0.0F;
         float moreOhms = 0.0F;
         float lowC = 0.0F;

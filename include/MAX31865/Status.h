@@ -91,9 +91,10 @@ enum class MAX31865State : uint8_t
  * - Refused calls, NoData and probe() do not count. ProbeMismatch ends in
  *   `Fault`, which is OFFLINE at once.
  *
- * MISO that stays high reads as a fault with all bits set, so it can give
- * DeviceFault (detail FCh) and not OFFLINE until a call compares the settings,
- * for example probe() or readConfiguration().
+ * A missing chip leaves MISO high or low. The first result or fault status
+ * then makes the driver compare the settings, which ends in RegisterVerifyFailed
+ * and `Fault`. A line that reads zeros still looks like "no fault" to
+ * readFaultStatus(), and clearFaults() reads nothing.
  */
 enum class MAX31865DriverState : uint8_t
 {

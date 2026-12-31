@@ -2391,21 +2391,73 @@ MAX31865FaultStatus MAX31865::observeFaultStatus(uint8_t raw)
     return observed;
 }
 
-MAX31865Status MAX31865::readFaultStatusInternal(
+MAX31865Status MAX31865::confirmSettings(MAX31865OperationContext &operation)
+{
+    uint8_t config = 0U;
+    uint8_t thresholds[4]{};
+    const MAX31865Status status =
+        readPersistentImage(config, thresholds, operation);
+    if (!status.ok())
+    {
+        return status;
+    }
+    const bool armed = conversionArmed();
+    const uint8_t expected = persistentConfigByte(
+        _desiredConfig, armed || _desiredConfig.biasEnabled, _continuous);
+    // A start or a fault cycle also has VBIAS on before anything is armed.
+    const uint8_t optional = armed ? 0U : max31865_cmd::CONFIG_BIAS;
+    const uint8_t idle = persistentConfigByte(
+        _desiredConfig, _desiredConfig.biasEnabled, false);
+    const bool matches =
+        persistentByteMatches(
+            max31865_cmd::REG_CONFIG,
+            static_cast<uint8_t>(config | optional),
+            static_cast<uint8_t>(expected | optional)) &&
+        matchesDesiredImage(idle, thresholds);
+    // Unknown settings must not stop recover(). But D1 of CONFIG always reads
+    // zero, so even then FFh is no answer of a chip.
+    if (_configurationKnown ? !matches : config == 0xFFU)
+    {
+        enterFault();
+        return MAX31865Status::Error(
+            MAX31865Error::RegisterVerifyFailed,
+            "chip does not answer or lost its settings",
+            config);
+    }
+    return MAX31865Status::Ok();
+}
+
+MAX31865Status MAX31865::readFaultRegister(
     MAX31865FaultStatus &out,
     MAX31865OperationContext &operation)
 {
     uint8_t raw = 0U;
     MAX31865Status status = readRegistersInternal(
         max31865_cmd::REG_FAULT_STATUS, &raw, 1U, operation);
+    if (status.ok() && raw == 0xFFU)
+    {
+        // Six faults at once, or a bus without a chip that reads high.
+        status = confirmSettings(operation);
+    }
+    if (status.ok())
+    {
+        out = observeFaultStatus(raw);
+    }
+    return status;
+}
+
+MAX31865Status MAX31865::readFaultStatusInternal(
+    MAX31865FaultStatus &out,
+    MAX31865OperationContext &operation)
+{
+    // Keep the decoded evidence even if timing bookkeeping crosses the
+    // deadline. Public callers commit their local result only on success
+    // or DeviceFault.
+    MAX31865Status status = readFaultRegister(out, operation);
     if (!status.ok())
     {
         return status;
     }
-    // Keep the decoded evidence even if timing bookkeeping crosses the
-    // deadline. Public callers commit their local result only on success
-    // or DeviceFault.
-    out = observeFaultStatus(raw);
     if (_continuous && !_transport.capabilities.hasDrdy)
     {
         status = updateTimedHalt(out.overUnderVoltage, operation);
@@ -2696,17 +2748,12 @@ MAX31865Status MAX31865::dataReadyInternal(
             // Once that maximum has elapsed, inspect the latched always-active
             // detector so stop/recover can distinguish a real halt from an
             // ordinary not-ready level and remain recoverable.
-            uint8_t rawFault = 0U;
-            status = readRegistersInternal(
-                max31865_cmd::REG_FAULT_STATUS,
-                &rawFault,
-                1U,
-                operation);
+            MAX31865FaultStatus observed{};
+            status = readFaultRegister(observed, operation);
             if (!status.ok())
             {
                 return status;
             }
-            const MAX31865FaultStatus observed = observeFaultStatus(rawFault);
             if (observed.overUnderVoltage)
             {
                 _timedReadinessHalted = true;
@@ -2746,14 +2793,12 @@ MAX31865Status MAX31865::dataReadyInternal(
     // Elapsed maximum timing is authoritative only while the ADC has not been
     // halted by the always-active protected-input voltage detector. D2 is
     // latched, so it also catches a transient halt which ended before polling.
-    uint8_t rawFault = 0U;
-    MAX31865Status status = readRegistersInternal(
-        max31865_cmd::REG_FAULT_STATUS, &rawFault, 1U, operation);
+    MAX31865FaultStatus observed{};
+    MAX31865Status status = readFaultRegister(observed, operation);
     if (!status.ok())
     {
         return status;
     }
-    const MAX31865FaultStatus observed = observeFaultStatus(rawFault);
     status = updateTimedHalt(observed.overUnderVoltage, operation);
     if (!status.ok())
     {
@@ -2991,18 +3036,13 @@ MAX31865Status MAX31865::stopInternal(
                 committedResultReady = !level;
             }
 
-            uint8_t rawFault = 0U;
             const bool wasTimedHalted = _timedReadinessHalted;
-            MAX31865Status status = readRegistersInternal(
-                max31865_cmd::REG_FAULT_STATUS,
-                &rawFault,
-                1U,
-                operation);
+            MAX31865FaultStatus observed{};
+            MAX31865Status status = readFaultRegister(observed, operation);
             if (!status.ok())
             {
                 return status;
             }
-            MAX31865FaultStatus observed = observeFaultStatus(rawFault);
             if (observed.overUnderVoltage)
             {
                 _timedReadinessHalted = true;
@@ -3013,17 +3053,12 @@ MAX31865Status MAX31865::stopInternal(
                     operation);
                 if (status.ok())
                 {
-                    status = readRegistersInternal(
-                        max31865_cmd::REG_FAULT_STATUS,
-                        &rawFault,
-                        1U,
-                        operation);
+                    status = readFaultRegister(observed, operation);
                 }
                 if (!status.ok())
                 {
                     return status;
                 }
-                observed = observeFaultStatus(rawFault);
                 if (observed.overUnderVoltage)
                 {
                     return MAX31865Status::Error(
@@ -3080,20 +3115,15 @@ MAX31865Status MAX31865::stopInternal(
                 false,
                 max31865_cmd::CONFIG_FAULT_CLEAR,
                 operation);
-            uint8_t rawFault = 0U;
+            MAX31865FaultStatus fault{};
             if (status.ok())
             {
-                status = readRegistersInternal(
-                    max31865_cmd::REG_FAULT_STATUS,
-                    &rawFault,
-                    1U,
-                    operation);
+                status = readFaultRegister(fault, operation);
             }
             if (!status.ok())
             {
                 return status;
             }
-            const MAX31865FaultStatus fault = observeFaultStatus(rawFault);
             if (fault.overUnderVoltage)
             {
                 return MAX31865Status::Error(
@@ -3139,6 +3169,11 @@ MAX31865Status MAX31865::stopInternal(
             {
                 enterFault();
                 return status;
+            }
+            if (joinedRegister(discarded) == 0U)
+            {
+                // Not the result of a conversion. See readSampleInternal().
+                _resultMissing = true;
             }
             break;
         }
@@ -3271,8 +3306,8 @@ MAX31865Status MAX31865::stop(uint32_t timeoutMs)
         status = stopInternal(operation);
         if (status.ok() && _resultMissing)
         {
-            // A chip that restarted gives no result either, and it no longer
-            // holds the settings.
+            // A chip that restarted gives no result, and it no longer holds
+            // the settings.
             status = verifyDesiredImage(operation);
             if (!status.ok())
             {
@@ -3499,7 +3534,16 @@ MAX31865Status MAX31865::readSampleInternal(
             fault.raw);
     }
 
-    status = codeToResistance(candidate.rawCode, candidate.resistanceOhms);
+    if (candidate.rawRegister == 0U)
+    {
+        // The result registers of a restarted chip and a bus without a chip
+        // that reads low also give this. A curve can turn it into a value.
+        status = confirmSettings(operation);
+    }
+    if (status.ok())
+    {
+        status = codeToResistance(candidate.rawCode, candidate.resistanceOhms);
+    }
     if (status.ok())
     {
         status = resistanceToTemperature(

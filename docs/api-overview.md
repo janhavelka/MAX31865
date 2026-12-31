@@ -201,6 +201,11 @@ commit frame and decoded-fault evidence while returning `DeviceFault`; its
 temperature is not marked data-valid. Optional channel and ready-timestamp
 metadata are supplied through `MAX31865ReadOptions`.
 
+If the chip is missing or, without DRDY, has restarted, a read returns
+`RegisterVerifyFailed` and enters `Fault`. Call `recover()`, then start again.
+The driver notices this by a result 0000h or a fault byte FFh and compares the
+settings only then, so a normal read sends no extra frame.
+
 ## Faults and thresholds
 
 The typed API decodes high/low thresholds, REFIN high/low, RTDIN low, and

@@ -26,12 +26,19 @@
   broken, the state is `Ready` again, but later reads need the pin. To
   continue without it, call `end()` and then `begin(config)` with DRDY disabled
   in the transport.
-- The chip has no sign for a restart. In continuous mode the state then stays
-  `Converting`. With DRDY, `poll()` returns `DrdyTimeout`. Without DRDY it
-  returns `ConversionOutOfRange`, because the result registers read zero.
-  Limit how long the application accepts this, then call
-  `invalidateDeviceState()` and `recover()`. A `stop()` that follows no
+- The chip has no sign for a restart. Its result registers then read zero.
+  Without DRDY, the next read notices this, compares the settings, returns
+  `RegisterVerifyFailed` and enters `Fault`. Call `recover()` and start again.
+  With DRDY, no result comes. The state stays `Converting` and `poll()` returns
+  `DrdyTimeout`. Limit how long the application accepts this, then call
+  `stop()` or `recover()`. A `stop()` in continuous mode that follows no
   `DrdyTimeout` does not compare the settings.
+- A missing chip is noticed in the same way, by a result 0000h or a fault byte
+  FFh. With DRDY and a bus that reads zeros, reads give `DrdyTimeout` first.
+  A fault byte 00h looks like "no fault", so `readFaultStatus()` alone does
+  not notice such a bus. `probe()` does. One disturbed frame
+  changes nothing, but if the comparison is disturbed too, sampling ends in
+  `Fault` until `recover()`.
 - If the converter resets during a confirmed one-shot with wired DRDY, call
   `recover()`. It checks for the power-on image and restores the desired
   settings without a wait. `stop()` waits until the result is overdue and then

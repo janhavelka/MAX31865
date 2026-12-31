@@ -240,13 +240,22 @@ public:
      * state is Fault: VBIAS can still be on and only recover() continues.
      * @note After a DrdyTimeout, or if DRDY stays high that long during this
      * call, stop() gives up the result and compares the settings in the chip.
-     * Other settings, for example after a chip restart, end in
-     * RegisterVerifyFailed and Fault. recover() then restores them.
+     * It also compares them if the discarded result is 0000h. Other settings,
+     * for example after a chip restart, end in RegisterVerifyFailed and Fault.
+     * recover() then restores them. A stop() in continuous mode without a
+     * DrdyTimeout reads nothing and compares nothing.
      */
     MAX31865Status stop(uint32_t timeoutMs);
     /** @} */
 
-    /** @name Synchronous sampling. */
+    /**
+     * @name Synchronous sampling.
+     * A result frame 0000h or a fault byte FFh can come from a missing or
+     * restarted chip. The call then reads CONFIG and the thresholds, two more
+     * short frames. If they differ from what the chip must hold, the result is
+     * RegisterVerifyFailed, no sample is given and the state is Fault. Call
+     * recover(). A good chip gives neither value in normal use.
+     */
     /** @{ */
     /**
      * @brief Check readiness exactly once.
@@ -331,6 +340,8 @@ public:
     /** @{ */
     /**
      * @brief Read/decode latched fault status; asserted bits return DeviceFault.
+     * @note FFh is also what a bus without a chip can give. The call then
+     * compares the settings as the sampling calls do.
      * @note In continuous mode without DRDY, observing a voltage fault
      * suspends elapsed overrun estimates. The first subsequent observation
      * of D2 clear restarts the full first-conversion wait.
@@ -601,6 +612,10 @@ private:
         MAX31865OperationContext &operation);
 
     MAX31865Status clearFaultsInternal(MAX31865OperationContext &operation);
+    MAX31865Status confirmSettings(MAX31865OperationContext &operation);
+    MAX31865Status readFaultRegister(
+        MAX31865FaultStatus &out,
+        MAX31865OperationContext &operation);
     MAX31865Status readFaultStatusInternal(
         MAX31865FaultStatus &out,
         MAX31865OperationContext &operation);
@@ -663,7 +678,7 @@ private:
     bool _oneShotCommitUncertain;
     bool _inheritedOneShot50Hz; // Found running with the slower notch.
     bool _readyLatched; // A nominal result is pending, possibly still guarded.
-    bool _resultMissing; // DRDY stayed high for two conversions.
+    bool _resultMissing; // The last wait gave no result of a conversion.
     bool _timedReadinessHalted;
     bool _readGuardActive;
     bool _chipSelectUncertain;
