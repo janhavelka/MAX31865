@@ -297,6 +297,49 @@ bool constructorAndBindingAreTransactional()
     return true;
 }
 
+#if !defined(CONFIG_IDF_TARGET_ESP32S2)
+bool pinVectorsHoldForEsp32S3()
+{
+    // Groups [output_pin] ids 11 to 20 and [input_pin] ids 06 to 08.
+    struct Vector
+    {
+        int32_t pin;
+        bool accepted;
+    };
+    static const Vector kOutputs[] = {
+        {-1, false}, {0, true}, {21, true}, {22, false}, {48, true},
+        {49, false}, {63, false}, {64, false}, {65, false}, {255, false}};
+    // 64 is no vector. It finds a check without an upper limit.
+    static const Vector kInputs[] = {
+        {22, false}, {46, true}, {49, false}, {64, false}};
+    resetFixture();
+    SPIClass spi;
+    using PinMember = int32_t MAX31865Pins::*;
+    const auto accepts = [&spi](PinMember member, int32_t pin) {
+        MAX31865ArduinoBackend backend;
+        MAX31865Pins pins = validPins();
+        pins.*member = pin;
+        return max31865ArduinoBackendBind(
+            backend, spi, SPISettings(), 1000000U, pins).ok();
+    };
+    for (const Vector &vector : kOutputs)
+    {
+        CHECK_EQ(vector.accepted, accepts(&MAX31865Pins::sck, vector.pin));
+        CHECK_EQ(vector.accepted, accepts(&MAX31865Pins::mosi, vector.pin));
+        CHECK_EQ(vector.accepted,
+                 accepts(&MAX31865Pins::chipSelect, vector.pin));
+    }
+    for (const Vector &vector : kInputs)
+    {
+        CHECK_EQ(vector.accepted, accepts(&MAX31865Pins::miso, vector.pin));
+        CHECK_EQ(vector.accepted,
+                 accepts(&MAX31865Pins::dataReady, vector.pin));
+    }
+    CHECK(gEvents.empty());
+    return true;
+}
+#endif
+
 bool checkCsPreload(int32_t pin)
 {
     // Arduino-ESP32 ignores digitalWrite until pinMode registers the GPIO.
@@ -1047,6 +1090,9 @@ int main()
          nullContextsFailWithoutBackendIo},
         {"shared host applies per-device settings under one arbiter",
          sharedHostUsesPerDeviceSettingsAndOneArbiter},
+#if !defined(CONFIG_IDF_TARGET_ESP32S2)
+        {"ESP32-S3 pin vectors", pinVectorsHoldForEsp32S3},
+#endif
         {"production driver lifecycle traverses Arduino backend",
          productionDriverLifecycleTraversesArduinoBackend}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));

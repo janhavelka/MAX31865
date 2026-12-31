@@ -20,8 +20,10 @@ static constexpr int SOC_GPIO_PIN_COUNT = GPIO_PIN_COUNT;
 
 inline bool digitalPinIsValid(int pin)
 {
-    return (pin >= 0) && (pin < GPIO_PIN_COUNT) &&
-           !((pin >= 22) && (pin <= 25));
+    // The real macro has no upper limit, and its shift can wrap at 64.
+    const int bit = pin % 64;
+    return (pin >= 0) && (bit < GPIO_PIN_COUNT) &&
+           !((bit >= 22) && (bit <= 25));
 }
 
 inline bool digitalPinCanOutput(int pin)

@@ -2934,6 +2934,393 @@ bool callsListedAsReadOnlySendNoWrite()
     return true;
 }
 
+// Sends the first bytes of one matching frame to the chip, then fails.
+struct PartialTransfer
+{
+    uint8_t address;
+    size_t payloadBytes;
+    uint32_t frames;
+};
+PartialTransfer gPartialTransfer{};
+
+MAX31865Status partialTransfer(
+    void *user,
+    const uint8_t *tx,
+    uint8_t *rx,
+    size_t length,
+    uint32_t timeoutMs)
+{
+    auto &scripted = *static_cast<ScriptedMax31865Transport *>(user);
+    if (tx[0] != gPartialTransfer.address)
+    {
+        return scripted.transfer(tx, rx, length, timeoutMs);
+    }
+    ++gPartialTransfer.frames;
+    if (gPartialTransfer.payloadBytes == 0U || gPartialTransfer.frames > 1U)
+    {
+        return scripted.transfer(tx, rx, length, timeoutMs);
+    }
+    (void)scripted.transfer(
+        tx, rx, gPartialTransfer.payloadBytes + 1U, timeoutMs);
+    return MAX31865Status::Error(
+        MAX31865Error::SpiTransferFailed, "frame stopped early");
+}
+
+bool stoppedThresholdWriteIsUnknownUntilRecovery()
+{
+    // The chip takes each byte of the four-byte write on its own.
+    static const uint8_t kAfterBytes[3][4] = {
+        {0x8AU, 0xFEU, 0x00U, 0x00U},
+        {0x8AU, 0xCEU, 0x00U, 0x00U},
+        {0x8AU, 0xCEU, 0x24U, 0x00U}};
+    const uint8_t before[4] = {0xFFU, 0xFEU, 0x00U, 0x00U};
+    for (size_t bytes = 1U; bytes <= 3U; ++bytes)
+    {
+        DriverFixture fixture;
+        gPartialTransfer = PartialTransfer{
+            max31865_cmd::WRITE_BIT | max31865_cmd::REG_HIGH_FAULT_MSB, 0U, 0U};
+        fixture.config.transport.transfer = partialTransfer;
+        CHECK(fixture.begin().ok());
+        const auto chipHolds = [&fixture](const uint8_t expected[4]) {
+            for (uint8_t index = 0U; index < 4U; ++index)
+            {
+                const uint8_t address = static_cast<uint8_t>(
+                    max31865_cmd::REG_HIGH_FAULT_MSB + index);
+                if (fixture.scripted.device().registerValue(address) !=
+                    expected[index])
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        CHECK(chipHolds(before));
+
+        gPartialTransfer.payloadBytes = bytes;
+        gPartialTransfer.frames = 0U;
+        CHECK_EQ(MAX31865Error::SpiTransferFailed,
+                 fixture.driver.setFaultThresholdsRaw(
+                     {0x1234U, 0x4567U}, 100U).code);
+        CHECK_EQ(1U, gPartialTransfer.frames); // Never repeated by itself.
+        CHECK(chipHolds(kAfterBytes[bytes - 1U]));
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK(!fixture.driver.health().configurationKnown);
+        fixture.scripted.resetLog();
+        CHECK_EQ(MAX31865Error::InvalidState,
+                 fixture.driver.startContinuous(100U).code);
+        CHECK_EQ(0U, fixture.scripted.eventCount());
+
+        // The refused setting was never accepted, so the old one comes back.
+        CHECK(fixture.driver.recover(100U).ok());
+        CHECK(chipHolds(before));
+        CHECK(fixture.driver.setFaultThresholdsRaw(
+            {0x1234U, 0x4567U}, 100U).ok());
+        const uint8_t wanted[4] = {0x8AU, 0xCEU, 0x24U, 0x68U};
+        CHECK(chipHolds(wanted));
+    }
+    return true;
+}
+
+bool sameObservableState(const MAX31865Health &a, const MAX31865Health &b)
+{
+    return a.state == b.state && a.driverState == b.driverState &&
+        a.lastOperation.code == b.lastOperation.code &&
+        a.configurationKnown == b.configurationKnown &&
+        a.hasLastFaultStatus == b.hasLastFaultStatus &&
+        a.lastFaultStatus == b.lastFaultStatus &&
+        a.offlineThreshold == b.offlineThreshold &&
+        a.consecutiveFailures == b.consecutiveFailures &&
+        a.trackedSuccessCount == b.trackedSuccessCount &&
+        a.trackedFailureCount == b.trackedFailureCount &&
+        a.sampleFrameSuccessCount == b.sampleFrameSuccessCount &&
+        a.sampleFrameFailureCount == b.sampleFrameFailureCount &&
+        a.spiTransferFailureCount == b.spiTransferFailureCount &&
+        a.faultObservationCount == b.faultObservationCount &&
+        a.lastSampleTimestampUs == b.lastSampleTimestampUs;
+}
+
+bool twoDriversDoNotInfluenceEachOther()
+{
+    for (const bool swapped : {false, true})
+    {
+        // Begin order, notch, thresholds, DRDY and limits differ.
+        DriverFixture first(!swapped);
+        DriverFixture second(swapped);
+        first.config.initialDeviceConfig.filter = MAX31865Filter::Hz50;
+        first.config.initialDeviceConfig.thresholds = {1000U, 20000U};
+        first.config.offlineThreshold = 2U;
+        second.config.initialDeviceConfig.thresholds = {2000U, 30000U};
+        second.config.initialDeviceConfig.wireMode =
+            MAX31865WireMode::ThreeWire;
+        CHECK(first.begin().ok());
+        CHECK(second.begin().ok());
+        DriverFixture &bad = swapped ? second : first;
+        DriverFixture &good = swapped ? first : second;
+        const uint8_t goodConfig = swapped
+            ? max31865_cmd::CONFIG_FILTER_50HZ
+            : max31865_cmd::CONFIG_3WIRE;
+        const uint16_t goodLow = swapped ? 1000U : 2000U;
+        const uint16_t badLow = swapped ? 2000U : 1000U;
+
+        CHECK(good.driver.startContinuous(100U).ok());
+        CHECK(bad.driver.triggerSingleConversion(100U).ok());
+        CHECK_EQ(MAX31865State::Converting, good.driver.state());
+
+        // Setting, fault bits, failures and samples of one object.
+        MAX31865Health untouched = good.driver.health();
+        good.scripted.resetLog();
+        CHECK(bad.driver.stop(100U).ok());
+        CHECK(bad.driver.setBias(true, 100U).ok());
+        CHECK(bad.driver.setOfflineThreshold(3U).ok());
+        bad.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        MAX31865FaultStatus fault{};
+        CHECK_EQ(MAX31865Error::DeviceFault,
+                 bad.driver.readFaultStatus(fault, 100U).code);
+        bad.scripted.device().setFaultInputs(0U);
+        CHECK(bad.driver.clearFaults(100U).ok());
+        for (uint32_t frame = 0U; frame < 3U; ++frame)
+        {
+            bad.scripted.resetLog();
+            bad.scripted.clearFailures();
+            CHECK(bad.scripted.addFailure(makeFailure(
+                EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+            uint8_t value = 0U;
+            CHECK(!bad.driver.readRegister(0U, value, 100U).ok());
+        }
+        CHECK_EQ(MAX31865DriverState::OFFLINE, bad.driver.health().driverState);
+        bad.scripted.resetLog();
+        CHECK(bad.scripted.addFailure(makeFailure(
+            EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+        CHECK(!bad.driver.setBias(false, 100U).ok());
+        CHECK_EQ(MAX31865State::Fault, bad.driver.state());
+        CHECK(sameObservableState(untouched, good.driver.health()));
+        CHECK_EQ(0U, good.scripted.eventCount());
+
+        // The other object still delivers samples of its own chip.
+        CHECK(good.scripted.device().enqueueSample(9000U));
+        CHECK(good.scripted.device().enqueueSample(9001U));
+        MAX31865Sample sample{};
+        good.scripted.advanceTimeMs(70U);
+        CHECK(good.driver.poll(sample).ok());
+        CHECK_EQ(1U, sample.sampleCounter);
+        CHECK_EQ(MAX31865DriverState::READY, good.driver.health().driverState);
+
+        // Recovery of one, then of the other: each writes its own settings.
+        untouched = good.driver.health();
+        good.scripted.resetLog();
+        CHECK(bad.driver.recover(100U).ok());
+        CHECK(sameObservableState(untouched, good.driver.health()));
+        CHECK_EQ(0U, good.scripted.eventCount());
+        const MAX31865Health recovered = bad.driver.health();
+        bad.scripted.resetLog();
+        good.scripted.device().powerOnReset();
+        CHECK(good.driver.invalidateDeviceState().ok());
+        CHECK(good.driver.recover(100U).ok());
+        CHECK(sameObservableState(recovered, bad.driver.health()));
+        CHECK_EQ(0U, bad.scripted.eventCount());
+        MAX31865FaultThresholds thresholds{};
+        CHECK(good.driver.readFaultThresholdsRaw(thresholds, 100U).ok());
+        CHECK_EQ(goodLow, thresholds.lowCode);
+        CHECK(bad.driver.readFaultThresholdsRaw(thresholds, 100U).ok());
+        CHECK_EQ(badLow, thresholds.lowCode);
+        CHECK_EQ(goodConfig, good.scripted.device().registerValue(
+            max31865_cmd::REG_CONFIG));
+        good.driver.end();
+        CHECK_EQ(MAX31865State::Ready, bad.driver.state());
+    }
+    return true;
+}
+
+bool jobEndVectorsKeepTheFirstResult()
+{
+    // Group [job_end], ids 01, 02, 04, 06 and 07. Both codes of a failed
+    // cleanup stand in the detail of RestoreFailed.
+    struct Vector
+    {
+        const char *id;
+        bool transferFails;
+        bool limitPasses;
+        bool cleanupFails;
+        MAX31865Error code;
+        int32_t detail;
+    };
+    const auto both = [](MAX31865Error first, MAX31865Error later) {
+        return static_cast<int32_t>(first) * 256 + static_cast<int32_t>(later);
+    };
+    const Vector vectors[] = {
+        {"job_end-01", false, true, false, MAX31865Error::OperationTimeout, 0},
+        {"job_end-02", false, true, true, MAX31865Error::RestoreFailed,
+         both(MAX31865Error::OperationTimeout,
+              MAX31865Error::ChipSelectFailed)},
+        {"job_end-04", true, false, true, MAX31865Error::RestoreFailed,
+         both(MAX31865Error::SpiTransferFailed,
+              MAX31865Error::ChipSelectFailed)},
+        {"job_end-06", false, false, false, MAX31865Error::Ok, 0},
+        {"job_end-07", false, false, true, MAX31865Error::ChipSelectFailed, 0}};
+    for (const Vector &vector : vectors)
+    {
+        DriverFixture fixture;
+        CHECK(fixture.begin().ok());
+        fixture.scripted.resetLog();
+        const uint64_t elapsedUs = vector.limitPasses ? 10000U : 0U;
+        if (vector.transferFails)
+        {
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+        }
+        else
+        {
+            CHECK(fixture.scripted.addFailure(makeTimedSuccess(
+                EventKind::Transfer, 1U, elapsedUs)));
+        }
+        if (vector.cleanupFails)
+        {
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::ChipSelectDeassert, 1U,
+                MAX31865Error::ChipSelectFailed)));
+        }
+        uint8_t value = 0U;
+        const MAX31865Status status = fixture.driver.readRegister(
+            max31865_cmd::REG_CONFIG, value, 10U);
+        if (status.code != vector.code || status.detail != vector.detail)
+        {
+            fprintf(stderr, "%s: %s, detail %ld\n", vector.id,
+                    max31865ErrorName(status.code),
+                    static_cast<long>(status.detail));
+            return false;
+        }
+        // The limit passes after the end of the call: nothing changes.
+        fixture.scripted.advanceTimeMs(1000U);
+        CHECK_EQ(vector.code, fixture.driver.lastOperationStatus().code);
+        CHECK_EQ(1U, fixture.scripted.matchingEventCount(EventKind::Transfer));
+    }
+    return true;
+}
+
+bool unknownEffectVectorsHoldForSettings()
+{
+    // Group [unknown_effect], ids 05, 07 and 08. This driver proves the state
+    // again only with recover(), which goes back to the last good setting A.
+    static constexpr uint16_t kLowA = 1000U;
+    static constexpr uint16_t kLowB = 2000U;
+    for (uint8_t vector = 0U; vector < 3U; ++vector)
+    {
+        const bool nothingSent = vector == 0U;
+        const bool late = vector == 2U;
+        for (uint32_t frame = 1U; frame <= 4U; ++frame)
+        {
+            DriverFixture fixture;
+            fixture.config.initialDeviceConfig.thresholds = {kLowA, 30000U};
+            CHECK(fixture.begin().ok());
+            fixture.scripted.resetLog();
+            if (nothingSent && frame > 1U)
+            {
+                break; // Later frames follow a write that was sent.
+            }
+            CHECK(fixture.scripted.addFailure(
+                late ? makeTimedSuccess(EventKind::Transfer, frame, 100000U)
+                     : makeFailure(
+                           EventKind::Transfer, frame,
+                           nothingSent ? MAX31865Error::InvalidState
+                                       : MAX31865Error::SpiTransferFailed,
+                           nothingSent ? FailureEffect::NotApplied
+                                       : FailureEffect::Applied)));
+            const MAX31865Status status = fixture.driver.setFaultThresholdsRaw(
+                {kLowB, 30000U}, 100U);
+            CHECK_EQ(nothingSent ? MAX31865Error::InvalidState
+                     : late      ? MAX31865Error::OperationTimeout
+                                 : MAX31865Error::SpiTransferFailed,
+                     status.code);
+            CHECK_EQ(nothingSent, fixture.driver.health().configurationKnown);
+            CHECK_EQ(frame,
+                     fixture.scripted.matchingEventCount(EventKind::Transfer));
+
+            fixture.scripted.resetLog();
+            fixture.scripted.clearFailures();
+            MAX31865Sample sample{};
+            CHECK(fixture.scripted.device().enqueueSample(8192U));
+            if (!nothingSent)
+            {
+                CHECK_EQ(MAX31865Error::InvalidState,
+                         fixture.driver.readOneShot(sample, 200U).code);
+                CHECK_EQ(MAX31865Error::ConfigurationUnknown,
+                         fixture.driver.poll(sample).code);
+                CHECK_EQ(0U, fixture.scripted.eventCount());
+                CHECK(fixture.driver.recover(100U).ok());
+            }
+            CHECK(fixture.driver.readOneShot(sample, 200U).ok());
+            MAX31865FaultThresholds thresholds{};
+            CHECK(fixture.driver.readFaultThresholdsRaw(
+                thresholds, 100U).ok());
+            CHECK_EQ(kLowA, thresholds.lowCode);
+        }
+    }
+    return true;
+}
+
+bool healthVectorsCountFailuresInARow()
+{
+    // Group [health], ids 01 and 02.
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    uint8_t value = 0U;
+    const auto fail = [&fixture, &value](bool late) {
+        fixture.scripted.resetLog();
+        fixture.scripted.clearFailures();
+        (void)fixture.scripted.addFailure(
+            late ? makeTimedSuccess(EventKind::Transfer, 1U, 100000U)
+                 : makeFailure(EventKind::Transfer, 1U,
+                               MAX31865Error::SpiTransferFailed));
+        const MAX31865Status status =
+            fixture.driver.readRegister(0U, value, 100U);
+        // OFFLINE is a label. The call was not refused.
+        return !status.ok() &&
+            fixture.scripted.matchingEventCount(EventKind::Transfer) == 1U;
+    };
+    const auto shows = [&fixture](uint8_t failures, bool offline) {
+        const MAX31865Health health = fixture.driver.health();
+        return health.consecutiveFailures == failures &&
+            (health.driverState == MAX31865DriverState::OFFLINE) == offline;
+    };
+    for (uint8_t round = 0U; round < 2U; ++round)
+    {
+        for (uint8_t count = 1U; count <= 4U; ++count)
+        {
+            CHECK(fail(false));
+            CHECK(shows(count, false));
+        }
+        if (round == 0U)
+        {
+            fixture.scripted.clearFailures();
+            CHECK(fixture.driver.readRegister(0U, value, 100U).ok());
+            CHECK(shows(0U, false));
+        }
+    }
+    // Refused by the library, by the adapter, and a failed probe.
+    CHECK(!fixture.driver.readRegister(0U, value, 0x80000000U).ok());
+    CHECK(shows(4U, false));
+    fixture.scripted.resetLog();
+    fixture.scripted.clearFailures();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::Transfer, 1U, MAX31865Error::InvalidState)));
+    CHECK(!fixture.driver.readRegister(0U, value, 100U).ok());
+    CHECK(shows(4U, false));
+    fixture.scripted.resetLog();
+    fixture.scripted.clearFailures();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+    MAX31865DeviceInfo info{};
+    CHECK(!fixture.driver.probe(info).ok());
+    CHECK(shows(4U, false));
+    CHECK(fail(true)); // A timeout counts like a failed transfer.
+    CHECK(shows(5U, true));
+    fixture.scripted.clearFailures();
+    CHECK(fixture.driver.readRegister(0U, value, 100U).ok());
+    CHECK(shows(0U, false));
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -3048,6 +3435,12 @@ int main()
         {"exact limits of documented values", limitsOfDocumentedValuesAreExact},
         {"lost chip never looks like a measurement",
          lostChipNeverLooksLikeAMeasurement},
-        {"read-only calls send no write", callsListedAsReadOnlySendNoWrite}};
+        {"read-only calls send no write", callsListedAsReadOnlySendNoWrite},
+        {"stopped threshold write is unknown until recovery",
+         stoppedThresholdWriteIsUnknownUntilRecovery},
+        {"two drivers", twoDriversDoNotInfluenceEachOther},
+        {"job end vectors", jobEndVectorsKeepTheFirstResult},
+        {"unknown effect vectors", unknownEffectVectorsHoldForSettings},
+        {"health vectors", healthVectorsCountFailuresInARow}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

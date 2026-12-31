@@ -2302,6 +2302,64 @@ bool waitsLastWholeClockStepsPlusOne()
     return true;
 }
 
+bool sampleVectorsGiveEachConversionOnce()
+{
+    // Group [sample], ids 01 to 03.
+    for (const bool hasDrdy : {false, true})
+    {
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        for (uint16_t code = 9001U; code <= 9004U; ++code)
+        {
+            CHECK(fixture.scripted.device().enqueueSample(code));
+        }
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        MAX31865Sample sample{};
+        CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+        fixture.scripted.advanceTimeMs(56U); // Conversion 1.
+        fixture.scripted.resetLog();
+        // 03: nothing was sent, so the result is still waiting.
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::LockBus, 1U, MAX31865Error::BusLockTimeout)));
+        CHECK_EQ(MAX31865Error::BusLockTimeout,
+                 fixture.driver.poll(sample).code);
+        CHECK_EQ(0U, sample.sampleCounter);
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK_EQ(9001U, sample.rawCode);
+        CHECK_EQ(1U, sample.sampleCounter);
+        CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+        CHECK_EQ(1U, sample.sampleCounter);
+        fixture.scripted.advanceTimeMs(19U); // Conversion 2.
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK_EQ(9002U, sample.rawCode);
+        CHECK_EQ(2U, sample.sampleCounter);
+        CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+
+        // 02: the failed read took the ready sign. The driver cannot know
+        // that and refuses until recover() and a new start.
+        fixture.scripted.advanceTimeMs(19U); // Conversion 3.
+        fixture.scripted.resetLog();
+        fixture.scripted.clearFailures();
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::Transfer, hasDrdy ? 1U : 2U,
+            MAX31865Error::SpiTransferFailed, FailureEffect::Applied)));
+        CHECK_EQ(MAX31865Error::SpiTransferFailed,
+                 fixture.driver.poll(sample).code);
+        CHECK_EQ(9002U, sample.rawCode);
+        CHECK_EQ(2U, sample.sampleCounter);
+        CHECK_EQ(MAX31865Error::ConfigurationUnknown,
+                 fixture.driver.poll(sample).code);
+        CHECK(fixture.driver.recover(100U).ok());
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
+        fixture.scripted.advanceTimeMs(56U); // Conversion 4.
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK_EQ(9004U, sample.rawCode);
+        CHECK_EQ(3U, sample.sampleCounter);
+    }
+    return true;
+}
+
 bool immediateReadMarksASampleThatMayBeOld()
 {
     DriverFixture fixture(false);
@@ -2445,6 +2503,7 @@ int main()
          stopThatCannotRestoreIdleEndsInFault},
         {"waits last whole clock steps plus one",
          waitsLastWholeClockStepsPlusOne},
+        {"sample vectors", sampleVectorsGiveEachConversionOnce},
         {"immediate read marks a sample that may be old",
          immediateReadMarksASampleThatMayBeOld},
         {"elapsed guard and half-range service",
