@@ -139,7 +139,9 @@ Without DRDY the driver tracks two times in the same modulo-32-bit clock.
 | 60 Hz | 56 ms | 18 ms | 19 ms |
 | 50 Hz | 67 ms | 21 ms | 22 ms |
 
-The first deadline and post-read guard include 1 ms for clock quantization.
+The first deadline and post-read guard include one step of the clock. The
+table shows a 1 ms clock. With `clockResolutionMs` of 10 the first deadlines
+are 70/80 ms and the guards 30/40 ms.
 Each nominal deadline marks a pending result. Further deadlines while a
 result is pending add to the saturating `overrunCount` estimate. A late
 read can consume a result just before its nominal deadline. To prevent a

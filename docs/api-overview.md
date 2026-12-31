@@ -51,6 +51,11 @@ reads show CONFIG 00h, high threshold FFFFh and low threshold 0000h.
 It ignores D0 of each threshold LSB. See the
 [recovery limitations](KNOWN_LIMITATIONS.md).
 
+`invalidateDeviceState()` is for a chip that restarted, or could have. It
+makes no callback, enters `Fault` and drops the cached fault status. Follow it
+with `recover()`. If a one-shot was armed, recovery always waits until it would
+be over, because the chip could still be converting.
+
 The lifecycle states are `Uninitialized`, `Ready`, `Converting` and
 `Fault`. A loss of CS control, a configuration mismatch or an RTD transfer
 with uncertain completion can put the driver in `Fault`. Use
@@ -96,6 +101,9 @@ Use `max31865DefaultBeginConfig()` and replace every board-specific value:
 - `defaultOperationTimeoutMs`: protocol budget for `begin()` and I/O calls
   that omit the timeout.
 - `offlineThreshold`: nonzero passive-health failure streak threshold.
+- `clockResolutionMs`: step of the `nowMs` clock, 1 to 1000 ms. Zero counts
+  as 1. A FreeRTOS tick count at 100 Hz needs 10. Conversion waits last the
+  time rounded up to whole steps plus one step.
 
 The default PT100 profile uses the [MAX31865 data-sheet coefficients](DATASHEET_AUDIT.md),
 400 ohm RREF and a -200 to +850 degree C domain. PT1000 typically uses a
@@ -147,9 +155,10 @@ The fixed 18/21 ms cadence still drives the overrun estimate. See
 [sampling freshness](ARCHITECTURE.md).
 
 `readSample()` reads the buffered RTD registers immediately and can repeat
-an older result. It is rejected during an armed one-shot. In continuous
-mode without DRDY it restarts the guard, even before the first deadline.
-Frequent immediate reads can therefore postpone fresh reads indefinitely.
+an older result. Its samples carry `MAX31865_SAMPLE_FLAG_MAY_BE_OLD`.
+The call is rejected during an armed one-shot. In continuous mode without
+DRDY it restarts the guard, even before the first deadline. Frequent
+immediate reads can therefore postpone fresh reads indefinitely.
 An acknowledged frame that times out also restarts the guard, even though
 the caller receives no sample.
 

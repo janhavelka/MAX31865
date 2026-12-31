@@ -63,6 +63,12 @@ struct MAX31865ArduinoBusArbiter
  * transfer. The nine-byte frame bound and application-selected SPI clock bound
  * normal wire time. `beginTransaction()` scopes settings. Its internal
  * locking cannot enforce the application's finite shared-bus budget.
+ *
+ * Time of one transfer: the longest frame has 72 clock periods, that is
+ * 14.4 us at 5 MHz. The framework adds a wait without any limit for its own
+ * lock, so the total has no guaranteed maximum. The transfer is always tried,
+ * also with little time left. The driver core measures and reports a late
+ * one as OperationTimeout.
  */
 struct MAX31865ArduinoBackend
 {

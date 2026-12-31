@@ -24,6 +24,17 @@ publication is explicitly authorized.
   diagnostic CLI with bounded jobs and machine-readable records.
 - Core-only ESP-IDF component and an [SDK polling audit](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit)
   documenting why the proposed native adapter remains archived.
+- `invalidateDeviceState()` tells the driver that the chip could have
+  restarted. It needs no transfer. `recover()` then restores the settings,
+  also in the two cases that needed `end()` and `begin()` before.
+- `MAX31865BeginConfig::clockResolutionMs` for clocks that step by more than
+  1 ms, for example a 100 Hz tick count. Conversion waits are rounded up to
+  whole steps plus one step. The default is 1 ms with the same waits as before.
+- `MAX31865_SAMPLE_FLAG_MAY_BE_OLD` marks every frame from `readSample()`,
+  which checks no readiness.
+- `MAX31865.h` states the longest time of a call and has one table with the
+  effect of every call on the chip. The data-sheet audit lists every chip
+  function with its call. Checks keep both tables complete.
 - Native device model, transport failure injection, public API and
   integration tests, sanitizer builds, installed-package checks and an
   offline-tested serial evidence collector.
@@ -42,6 +53,8 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- A clock reading up to 60 s older than the start of a call counts as no
+  progress. It ended the call with `OperationTimeout` before.
 - Every FAULT_STATUS read that shows a fault now counts in the fault
   observation counters. Readiness checks counted only voltage faults, and
   `stop()` missed its second read. Without DRDY a faulted conversion can

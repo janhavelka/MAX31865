@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Compile standalone public-header and framework-boundary probes."""
+"""Compile standalone public headers and check their reference tables."""
 
 from __future__ import annotations
 
 import pathlib
+import re
 import subprocess
 import tempfile
 
@@ -48,7 +49,69 @@ def compile_probe(
     )
 
 
+def class_table_calls(header: str) -> list[str]:
+    """Return the calls in the first column of the effect table."""
+    table = header.split("### What each call does to the chip", 1)[1]
+    table = table.split("class MAX31865 final", 1)[0]
+    calls: list[str] = []
+    for line in table.splitlines():
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) > 2:
+            calls += re.findall(r"(\w+)\(\)", cells[1])
+    return calls
+
+
+def check_reference_tables() -> None:
+    """Keep the tables of calls, chip functions and constants complete."""
+    header = (ROOT / "include/MAX31865/MAX31865.h").read_text(encoding="utf-8")
+    constants = re.findall(
+        r"static constexpr \w+ (\w+)\s*=",
+        (ROOT / "include/MAX31865/CommandTable.h").read_text(encoding="utf-8"),
+    )
+    declarations = header.split("class MAX31865 final", 1)[1]
+    declarations = declarations.split("private:", 1)[0]
+    public = set(re.findall(r"^    [\w ]+ (\w+)\(", declarations, re.M))
+    device_calls = set(
+        re.findall(r"^    MAX31865Status (\w+)\((?![^;]*\) const;)",
+                   declarations, re.M)
+    )
+    if not device_calls or not constants:
+        raise SystemExit("Public calls or constants were not parsed")
+
+    calls = class_table_calls(header)
+    if sorted(calls) != sorted(device_calls):
+        raise SystemExit(
+            "Effect table in MAX31865.h differs from the public calls: "
+            f"{sorted(set(calls) ^ device_calls) or 'a call is listed twice'}"
+        )
+
+    test = (ROOT / "test/native_protocol_tests.cpp").read_text(encoding="utf-8")
+    tested = re.findall(r"^    SHEET\((\w+),", test, re.M)
+    if sorted(tested) != sorted(constants):
+        raise SystemExit(
+            "Constant table in native_protocol_tests.cpp differs from "
+            f"CommandTable.h: {sorted(set(tested) ^ set(constants))}"
+        )
+
+    audit = (ROOT / "docs/DATASHEET_AUDIT.md").read_text(encoding="utf-8")
+    functions = audit.split("## Chip functions and calls", 1)[1]
+    functions = functions.split("\n## ", 1)[0]
+    unknown = set(re.findall(r"`(\w+)\(\)`", functions)) - public
+    fields = {
+        name for name in constants
+        if re.match(r"(REG|CONFIG|FAULT)_", name)
+        and not re.search(r"_(RESET|MASK|LAST)$", name)
+    }
+    missing = fields - set(re.findall(r"`([A-Z0-9_]+)`", functions))
+    if unknown or missing:
+        raise SystemExit(
+            "Function table in DATASHEET_AUDIT.md: "
+            f"unknown calls {sorted(unknown)}, missing fields {sorted(missing)}"
+        )
+
+
 def main() -> int:
+    check_reference_tables()
     compiler = find_compiler()
     for relative in (
         *(f"include/{header}" for header in NEUTRAL_HEADERS),

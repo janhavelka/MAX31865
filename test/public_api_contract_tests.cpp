@@ -20,6 +20,7 @@ bool classOwnershipAndMethodSignaturesAreStable()
 
     using Begin = MAX31865Status (MAX31865::*)(const MAX31865BeginConfig &);
     using Recover = MAX31865Status (MAX31865::*)(uint32_t);
+    using Invalidate = MAX31865Status (MAX31865::*)();
     using Apply = MAX31865Status (MAX31865::*)(
         const MAX31865DeviceConfig &,
         uint32_t);
@@ -68,6 +69,9 @@ bool classOwnershipAndMethodSignaturesAreStable()
                   "begin signature");
     static_assert(std::is_same<decltype(&MAX31865::recover), Recover>::value,
                   "recover signature");
+    static_assert(std::is_same<decltype(&MAX31865::invalidateDeviceState),
+                               Invalidate>::value,
+                  "invalidateDeviceState signature");
     static_assert(std::is_same<decltype(&MAX31865::applyConfiguration),
                                Apply>::value,
                   "applyConfiguration signature");
@@ -267,6 +271,7 @@ bool defaultBeginConfigurationIsUnboundAndFinite()
     CHECK_EQ(0U, config.powerReadyDelayMs);
     CHECK_EQ(250U, config.defaultOperationTimeoutMs);
     CHECK_EQ(5U, config.offlineThreshold);
+    CHECK_EQ(1U, config.clockResolutionMs);
     CHECK_EQ(MAX31865WireMode::FourWire,
              config.initialDeviceConfig.wireMode);
     CHECK_NEAR(400.0F, config.rtd.referenceResistorOhms, 0.0F);

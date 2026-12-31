@@ -109,7 +109,12 @@ enum : uint8_t
     MAX31865_SAMPLE_FLAG_DATA_VALID = 1U << 1, ///< Code/resistance/temperature are usable.
     MAX31865_SAMPLE_FLAG_FAULT_STATUS = 1U << 2, ///< faultStatus is present.
     MAX31865_SAMPLE_FLAG_READ_TIMESTAMP = 1U << 3, ///< readTimestampUs is valid.
-    MAX31865_SAMPLE_FLAG_READY_TIMESTAMP = 1U << 4 ///< readyTimestampUs is valid.
+    MAX31865_SAMPLE_FLAG_READY_TIMESTAMP = 1U << 4, ///< readyTimestampUs is valid.
+    /**
+     * Set by readSample() only. It checks no readiness, so the frame can be one
+     * that was read before, or one from before a setting change.
+     */
+    MAX31865_SAMPLE_FLAG_MAY_BE_OLD = 1U << 5
 };
 
 /** @brief One decoded RTD frame with explicit per-field validity. */

@@ -1,6 +1,7 @@
 #include "support/DriverFixture.h"
 #include "support/TestHarness.h"
 
+#include <initializer_list>
 #include <string.h>
 
 using namespace max31865_test;
@@ -2185,6 +2186,146 @@ bool spiBackedNoDataClearsFailureStreakWithoutBecomingFailure()
     return true;
 }
 
+uint32_t gClockStepMs = 1U;
+
+// A clock that only shows full steps, for example a 100 Hz tick count.
+uint32_t steppedNowMs(void *user)
+{
+    const uint32_t exact =
+        static_cast<ScriptedMax31865Transport *>(user)->nowMs();
+    return exact - exact % gClockStepMs;
+}
+
+bool waitsLastWholeClockStepsPlusOne()
+{
+    // Groups [wait] and [wait_anchor] of the driver rules with the waits of
+    // this chip. The wait counts from the reading after the transfer.
+    struct Vector
+    {
+        uint32_t resolutionMs; // 0 counts as 1.
+        MAX31865Filter filter;
+        uint32_t firstMs;
+        uint32_t laterMs;
+    };
+    static const Vector kVectors[] = {
+        {0U, MAX31865Filter::Hz60, 56U, 19U},
+        {1U, MAX31865Filter::Hz60, 56U, 19U},
+        {1U, MAX31865Filter::Hz50, 67U, 22U},
+        {10U, MAX31865Filter::Hz60, 70U, 30U},
+        {10U, MAX31865Filter::Hz50, 80U, 40U},
+        {16U, MAX31865Filter::Hz60, 80U, 48U},
+        {16U, MAX31865Filter::Hz50, 96U, 48U}};
+    for (const Vector &vector : kVectors)
+    {
+        const uint32_t stepMs =
+            vector.resolutionMs == 0U ? 1U : vector.resolutionMs;
+        gClockStepMs = stepMs;
+        for (const bool continuous : {false, true})
+        {
+            DriverFixture fixture(false);
+            fixture.config.transport.nowMs = steppedNowMs;
+            fixture.config.clockResolutionMs = vector.resolutionMs;
+            fixture.config.initialDeviceConfig.filter = vector.filter;
+            CHECK(fixture.begin().ok());
+            for (uint8_t sample = 0U; sample < 3U; ++sample)
+            {
+                CHECK(fixture.scripted.device().enqueueSample(8192U));
+            }
+            // Start on a full step. The last start frame takes 12 ms.
+            fixture.scripted.setTimeUs(4800000U - 12000U - 2100U);
+            fixture.scripted.resetLog();
+            CHECK(fixture.scripted.addFailure(makeTimedSuccess(
+                EventKind::Transfer, 4U, 12000U)));
+            CHECK((continuous
+                       ? fixture.driver.startContinuous(500U)
+                       : fixture.driver.triggerSingleConversion(500U)).ok());
+            const uint64_t nowUs = fixture.scripted.timeUs();
+            const uint32_t startMs =
+                static_cast<uint32_t>(nowUs / 1000U) / stepMs * stepMs;
+            uint32_t doneMs = startMs + vector.firstMs;
+            for (uint8_t sample = 0U; sample < (continuous ? 2U : 1U); ++sample)
+            {
+                MAX31865Sample out{};
+                fixture.scripted.setTimeUs(
+                    static_cast<uint64_t>(doneMs) * 1000U - 1U);
+                CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(out).code);
+                fixture.scripted.setTimeUs(
+                    static_cast<uint64_t>(doneMs) * 1000U);
+                CHECK(fixture.driver.poll(out).ok());
+                doneMs += vector.laterMs;
+            }
+        }
+
+        // The blocking calls and the settling sleep work with such a clock.
+        for (const bool hasDrdy : {false, true})
+        {
+            DriverFixture fixture(hasDrdy);
+            fixture.config.transport.nowMs = steppedNowMs;
+            fixture.config.clockResolutionMs = vector.resolutionMs;
+            fixture.config.powerReadyDelayMs = 2U;
+            CHECK(fixture.begin().ok());
+            MAX31865Sample out{};
+            CHECK(fixture.scripted.device().enqueueSample(8192U));
+            CHECK(fixture.driver.readOneShot(out, 500U).ok());
+            CHECK(fixture.driver.triggerSingleConversion(500U).ok());
+            CHECK(fixture.driver.stop(500U).ok());
+            MAX31865FaultStatus fault{};
+            CHECK(fixture.driver.runAutomaticFaultDetection(fault, 500U).ok());
+
+            // A clock that stands still ends every wait loop.
+            for (uint8_t loop = 0U; loop < 4U; ++loop)
+            {
+                DriverFixture stopped(hasDrdy);
+                stopped.config.transport.nowMs = steppedNowMs;
+                stopped.config.clockResolutionMs = vector.resolutionMs;
+                CHECK(stopped.begin().ok());
+                const bool armed = loop == 1U || loop == 2U;
+                CHECK(!armed ||
+                      stopped.driver.triggerSingleConversion(500U).ok());
+                CHECK(loop != 2U ||
+                      stopped.driver.invalidateDeviceState().ok());
+                stopped.scripted.setSleepAdvancesTime(false);
+                stopped.scripted.setDelayAdvancesTime(false);
+                const MAX31865Status status =
+                    loop == 0U ? stopped.driver.readOneShot(out, 500U)
+                    : loop == 1U ? stopped.driver.stop(500U)
+                    : loop == 2U ? stopped.driver.recover(500U)
+                    : stopped.driver.runAutomaticFaultDetection(fault, 500U);
+                // The cleanup of a fault cycle waits too and fails the same.
+                CHECK(status.code == MAX31865Error::TimingUnavailable ||
+                      (loop == 3U && status.detail == 0x0707 &&
+                       status.code == MAX31865Error::RestoreFailed));
+            }
+        }
+    }
+    gClockStepMs = 1U;
+    return true;
+}
+
+bool immediateReadMarksASampleThatMayBeOld()
+{
+    DriverFixture fixture(false);
+    CHECK(fixture.begin().ok());
+    CHECK(fixture.scripted.device().enqueueSample(8192U));
+    CHECK(fixture.scripted.device().enqueueSample(8192U, 0x80U));
+    CHECK(fixture.driver.startContinuous(100U).ok());
+    fixture.scripted.advanceTimeMs(56U);
+    MAX31865Sample sample{};
+    CHECK(fixture.driver.poll(sample).ok());
+    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) == 0U);
+    // The same conversion again: valid data, but nothing proves it is new.
+    CHECK(fixture.driver.readSample(sample).ok());
+    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_DATA_VALID) != 0U);
+    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) != 0U);
+    // A fault frame carries the mark too.
+    fixture.scripted.advanceTimeMs(18U);
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readSample(sample).code);
+    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) != 0U);
+    static_assert(MAX31865_SAMPLE_FLAG_MAY_BE_OLD == 0x20U, "flag value");
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -2302,6 +2443,10 @@ int main()
          everyFaultStatusReadCountsOnce},
         {"stop that cannot restore idle ends in Fault",
          stopThatCannotRestoreIdleEndsInFault},
+        {"waits last whole clock steps plus one",
+         waitsLastWholeClockStepsPlusOne},
+        {"immediate read marks a sample that may be old",
+         immediateReadMarksASampleThatMayBeOld},
         {"elapsed guard and half-range service",
          elapsedReadinessGuardAndHalfRangeServiceAreExplicit},
         {"elapsed readiness SPI proof restores health",

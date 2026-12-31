@@ -35,6 +35,39 @@ enum class MAX31865TrackingOutcome : uint8_t;
  * Lifecycle, argument, and timeout validation completes before a protocol
  * operation is created; a rejected precondition invokes no transport callback
  * and is not a tracked health failure.
+ *
+ * ### Longest time of a call
+ * Every call that talks to the chip blocks. It ends at the first clock reading
+ * with `now - start >= timeoutMs`. After that it never sleeps. It only finishes
+ * the callback that is running and sends at most 7 more short frames, to leave
+ * the chip in a known state. So a call can pass its limit by the longest time
+ * of one callback, for example a transfer that waits for the framework. If the
+ * transfer succeeded but was too late, the result is OperationTimeout. begin()
+ * adds `powerReadyDelayMs`.
+ *
+ * The clock has 32 bits. The time from the start to the next clock reading
+ * must stay within 4294907295 ms (49.7 days). A reading up to 60 s older than
+ * the start counts as no progress.
+ *
+ * ### What each call does to the chip
+ * A setting is gone after a power cycle. The chip has no memory, no wear and no
+ * permanent function, and it switches no load. VBIAS heats the sensor a little.
+ *
+ * | Calls | Effect | Limits | Undo |
+ * | --- | --- | --- | --- |
+ * | begin(), recover() | setting (all), clears faults, ends a conversion | waits for a running one-shot | applyConfiguration() |
+ * | applyConfiguration(), configureMeasurement(), setBias(), setWireMode(), setFilter() | setting | only in Ready | set the old value |
+ * | setFaultThresholdsRaw(), setFaultThresholdsResistance(), setFaultThresholdsTemperature() | setting | codes 0 to 32767, low not above high | set the old value |
+ * | writeRegister(), writeRegisterVerified() | setting | CONFIG without D6, D5 and D3:D1, thresholds | set the old value |
+ * | restoreWritableDefaults() | setting (all), clears faults | only in Ready | applyConfiguration() |
+ * | startContinuous(), triggerSingleConversion(), readOneShot() | setting (VBIAS, conversion), clears faults and the old result | settling time first | stop() |
+ * | stop(), poll(), readSingle() | setting (idle VBIAS after a one-shot), clears the result | stop() waits for a one-shot | start again |
+ * | clearFaults() | clears faults | only in Ready | none |
+ * | runAutomaticFaultDetection(), runManualFaultDetection() | setting (VBIAS on, FORCE- open for a short time), clears faults | automatic only up to 100 us RC | ends by itself |
+ * | registerReadbackTest() | setting (low threshold LSB for a short time) | only in Ready | ends by itself |
+ * | readSample(), readRegister(), readRegisters(), dumpRegisters() | clears DRDY if 01h or 02h is read, no write | | none |
+ * | dataReady(), probe(), readConfiguration(), readFaultStatus(), readFaultThresholdsRaw(), readFaultThresholdsResistance(), readFaultThresholdsTemperature() | read | | |
+ * | invalidateDeviceState(), setOfflineThreshold(), setRtdConfig() | cached, no traffic | | |
  */
 class MAX31865 final
 {
@@ -62,7 +95,8 @@ public:
      * zeros looks the same. Each call that writes such settings therefore
      * first writes AAh to the low threshold LSB and reads it back. A chip that
      * is lost after this check stays unnoticed with these settings, also by
-     * probe() and readConfiguration().
+     * probe() and readConfiguration(). With any settings, readFaultStatus()
+     * cannot tell "no fault" from a bus that reads zeros.
      */
     MAX31865Status begin(const MAX31865BeginConfig &config);
     /** @brief Zero-I/O, idempotent unbind restoring constructor defaults. */
@@ -114,6 +148,9 @@ public:
      * @param timeoutMs Nonzero whole-operation deadline.
      * @note MAX31865 has no software-reset command or RESET pin. Recovery
      * establishes CS high and normally waits to discard an armed one-shot.
+     * That wait lasts 55 or 66 ms from the trigger, rounded up to the clock
+     * step plus one step. A new object cannot know this time. begin() then
+     * relies on CONFIG D5, which the chip clears at the end.
      * With wired DRDY and a confirmed trigger, it skips the wait only if
      * two consecutive reads show CONFIG 00h, high threshold FFFFh and low
      * threshold 0000h.
@@ -122,6 +159,17 @@ public:
      * acquisition.
      */
     MAX31865Status recover(uint32_t timeoutMs);
+    /**
+     * @brief Tell the driver that the chip can have lost its settings.
+     * @return Ok, or NotInitialized without a transport.
+     * @note Call it after the chip lost power or could have, also while a
+     * conversion is armed. It performs no callback. The state becomes Fault,
+     * the cached fault status is dropped and an armed conversion is given up.
+     * Only probe(), recover() and end() continue. If a one-shot was armed,
+     * recover() first waits until it is over, because a chip that did not
+     * restart is still converting.
+     */
+    MAX31865Status invalidateDeviceState();
 
     /** @name Typed configuration, legal only in Ready. */
     /** @{ */
@@ -444,6 +492,10 @@ private:
         uint32_t delayUs,
         MAX31865OperationContext &operation,
         MAX31865Error timeoutCode);
+    MAX31865Status sleepOneClockStep(
+        MAX31865OperationContext &operation,
+        MAX31865Error timeoutCode);
+    bool sleepIsPlausible(uint32_t elapsed, uint32_t requestedMs) const;
 
     MAX31865Status synchronizeChipSelect(MAX31865OperationContext &operation);
     MAX31865Status openSession(
@@ -532,6 +584,7 @@ private:
     bool conversionArmed() const;
     void disarmConversion();
     void scheduleFirstResult();
+    uint32_t guardedWaitMs(uint32_t waitMs) const;
     void updateTimedReadiness(uint32_t nowMs);
     MAX31865Status updateTimedHalt(
         bool halted, MAX31865OperationContext &operation);
@@ -567,6 +620,7 @@ private:
     uint32_t _readGuardUntilMs;
     uint32_t _nextReadyMs;
     uint32_t _defaultOperationTimeoutMs;
+    uint32_t _clockResolutionMs;
     MAX31865State _state;
     MAX31865Status _lastOperation;
     uint8_t _offlineThreshold;

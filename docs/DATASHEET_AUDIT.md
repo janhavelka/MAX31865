@@ -65,6 +65,31 @@ D4 REFIN- low, D3 RTDIN- low, and D2 protected-input over/undervoltage.
 D5:D3 use 85% of VBIAS as the comparison level. D4 and D3 are tested
 with FORCE- open (p. 14 and Table 7).
 
+## Chip functions and calls
+
+Every documented function has a typed call or a reason. Raw register
+access does not count. `tools/check_header_hygiene.py` compares this table
+with the header and with the register and field constants.
+
+| Function | Rev. 3 | Fields | Typed call or reason |
+| --- | --- | --- | --- |
+| Bias on or off | p. 13 | `REG_CONFIG`, `CONFIG_BIAS` | `setBias()`, `applyConfiguration()` |
+| Continuous conversion | p. 13 | `CONFIG_AUTO` | `startContinuous()`, `stop()` |
+| One-shot conversion | p. 13 | `CONFIG_ONE_SHOT` | `triggerSingleConversion()`, `readOneShot()` |
+| Stop a running one-shot | p. 13 | | Not possible. The chip has no command for it. `stop()` waits for the end. |
+| 2-, 3- or 4-wire connection | p. 13 | `CONFIG_3WIRE` | `setWireMode()` |
+| 50 or 60 Hz notch | p. 14 | `CONFIG_FILTER_50HZ` | `setFilter()`. Refused with `Busy` during continuous conversion, as p. 14 demands. |
+| Automatic fault detection | p. 14 | `CONFIG_FAULT_CYCLE_AUTO`, `CONFIG_FAULT_CYCLE_NONE` | `runAutomaticFaultDetection()` |
+| Manual fault detection | p. 14 | `CONFIG_FAULT_CYCLE_MANUAL_1`, `CONFIG_FAULT_CYCLE_MANUAL_2` | `runManualFaultDetection()` |
+| Clear the fault latch | p. 14 | `CONFIG_FAULT_CLEAR` | `clearFaults()` in `Ready`. During a conversion only as part of `stop()`. |
+| Conversion result and fault bit | p. 15 | `REG_RTD_MSB`, `REG_RTD_LSB` | `poll()`, `readSingle()`, `readSample()` |
+| Thresholds | p. 16 | `REG_HIGH_FAULT_MSB`, `REG_HIGH_FAULT_LSB`, `REG_LOW_FAULT_MSB`, `REG_LOW_FAULT_LSB` | `setFaultThresholdsRaw()`, `setFaultThresholdsResistance()`, `setFaultThresholdsTemperature()`. A low threshold above the high one is refused, because then every code is a fault. |
+| Fault status | p. 16 | `REG_FAULT_STATUS`, `FAULT_HIGH_THRESHOLD`, `FAULT_LOW_THRESHOLD`, `FAULT_REFIN_HIGH`, `FAULT_REFIN_LOW`, `FAULT_RTDIN_LOW`, `FAULT_OVER_UNDER_VOLTAGE` | `readFaultStatus()`, `decodeFaultStatus()` |
+| DRDY pin | pp. 8, 19 | | `dataReady()`, `poll()` with the optional pin |
+| All settings and the power-on image | pp. 13-16 | | `readConfiguration()`, `dumpRegisters()`, `restoreWritableDefaults()` |
+| Other resistors and thermistors | pp. 10-11 | | `codeToResistance()`, `setFaultThresholdsResistance()`. The curve of a thermistor is application code. |
+| Reset, sleep mode, device ID | pp. 7-18 | | Not possible. The chip has none of them. Bias off saves the current of the RTD. |
+
 ## SPI audit
 
 Rev. 3 gives the timing limits on p. 4 and serial protocol on pp. 16–18.

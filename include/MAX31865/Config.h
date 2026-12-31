@@ -109,6 +109,12 @@ struct MAX31865BeginConfig
     uint32_t powerReadyDelayMs;
     uint32_t defaultOperationTimeoutMs; ///< Nonzero default I/O deadline.
     uint8_t offlineThreshold; ///< Nonzero tracked-failure threshold.
+    /**
+     * Step of transport.nowMs in ms: 1 for a real millisecond clock, 10 for
+     * a 100 Hz tick count. At most 1000. Zero counts as 1. Conversion waits
+     * are rounded up to this step and last one step more.
+     */
+    uint32_t clockResolutionMs;
 };
 
 /** @return MAX31865 Rev. 3, p. 10 coefficients A=3.9083e-3, B=-5.775e-7, C=-4.18301e-12. */

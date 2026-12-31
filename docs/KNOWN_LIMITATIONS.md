@@ -23,8 +23,9 @@
 - If a confirmed one-shot finishes but DRDY stays high at the host,
   `recover()` times out. After the line is repaired, an unread result
   holds DRDY low. Retry `recover()` to discard it. If the line cannot be
-  restored, call `end()` and then `begin(config)` with DRDY disabled in
-  the transport.
+  restored, `invalidateDeviceState()` and then `recover()` return to `Ready`,
+  but later reads need the pin again. To continue without it, call `end()`
+  and then `begin(config)` with DRDY disabled in the transport.
 - If the converter resets during a confirmed one-shot with wired DRDY,
   `poll()`, `readSingle()` and `stop()` do not detect the reset. With DRDY high
   and D2 clear, `stop()` returns `OperationTimeout`. Call `recover()` before
@@ -32,8 +33,8 @@
 - If D2 latches after such a reset, `stop()` enables VBIAS to clear the
   latch once the expected conversion interval has passed. That write
   removes the power-on image. Recovery then times out even after the
-  voltage fault clears. Call `end()` followed by `begin(config)`. If
-  `stop()` returned before the write, `recover()` can still recognize
+  voltage fault clears. Call `invalidateDeviceState()` and then `recover()`.
+  If `stop()` returned before the write, `recover()` can still recognize
   the reset.
 - Without DRDY, keep intervals between `tick()` or readiness checks below
   2^31 ms (about 24.9 days) to avoid ambiguous clock ordering.

@@ -36,7 +36,11 @@ namespace
 static constexpr uint32_t kDefaultOperationTimeoutMs = 250U;
 static constexpr uint8_t kDefaultOfflineThreshold = 5U;
 static constexpr uint32_t kDefaultInputFilterTimeConstantUs = 100U;
-static constexpr uint32_t kDeadlineClockQuantizationGuardMs = 1U;
+static constexpr uint32_t kDefaultClockResolutionMs = 1U;
+static constexpr uint32_t kMaxClockResolutionMs = 1000U;
+// A clock can be corrected backwards. Up to this distance counts as no
+// progress, not as 49 days.
+static constexpr uint32_t kClockOlderToleranceMs = 60000U;
 // timeoutMs == 0 is the internal no-wait cleanup sentinel. It deliberately
 // permits fixed SPI frames, but it must never turn stopInternal()'s state
 // resolution loop into an unbounded retry when callbacks keep changing the
@@ -63,7 +67,8 @@ void saturatingAdd(uint32_t &value, uint32_t amount)
 
 uint32_t elapsedMs(uint32_t now, uint32_t start)
 {
-    return now - start;
+    const uint32_t elapsed = now - start;
+    return elapsed > UINT32_MAX - kClockOlderToleranceMs ? 0U : elapsed;
 }
 
 bool timeReached(uint32_t now, uint32_t target)
@@ -483,6 +488,7 @@ MAX31865BeginConfig max31865DefaultBeginConfig()
     config.rtd = max31865DefaultRtdConfig();
     config.defaultOperationTimeoutMs = kDefaultOperationTimeoutMs;
     config.offlineThreshold = kDefaultOfflineThreshold;
+    config.clockResolutionMs = kDefaultClockResolutionMs;
     return config;
 }
 
@@ -559,6 +565,7 @@ void MAX31865::resetLocalState()
     disarmConversion();
     _chipSelectUncertain = false;
     _defaultOperationTimeoutMs = kDefaultOperationTimeoutMs;
+    _clockResolutionMs = kDefaultClockResolutionMs;
     _state = MAX31865State::Uninitialized;
     _lastOperation = MAX31865Status::Ok();
     _offlineThreshold = kDefaultOfflineThreshold;
@@ -858,7 +865,7 @@ MAX31865Status MAX31865::sleepWithinDeadline(
     {
         _transport.sleepMs(_transport.user, wholeMs);
         const uint32_t afterSleep = _transport.nowMs(_transport.user);
-        if (elapsedMs(afterSleep, beforeSleep) < wholeMs)
+        if (!sleepIsPlausible(elapsedMs(afterSleep, beforeSleep), wholeMs))
         {
             return MAX31865Status::Error(
                 MAX31865Error::TimingUnavailable,
@@ -879,6 +886,22 @@ MAX31865Status MAX31865::sleepWithinDeadline(
     return deadlineExpired(operation)
         ? timeoutStatus(timeoutCode, operation)
         : MAX31865Status::Ok();
+}
+
+MAX31865Status MAX31865::sleepOneClockStep(
+    MAX31865OperationContext &operation,
+    MAX31865Error timeoutCode)
+{
+    // A shorter sleep would not show on the clock, so a stopped clock could
+    // keep a wait loop running for ever.
+    return sleepWithinDeadline(
+        _clockResolutionMs * 1000U, operation, timeoutCode);
+}
+
+bool MAX31865::sleepIsPlausible(uint32_t elapsed, uint32_t requestedMs) const
+{
+    // Two readings can hide just less than one clock step.
+    return elapsed + _clockResolutionMs > requestedMs;
 }
 
 MAX31865Status MAX31865::synchronizeChipSelect(
@@ -1649,6 +1672,13 @@ MAX31865Status MAX31865::begin(const MAX31865BeginConfig &config)
             MAX31865Error::InvalidArgument,
             "invalid begin timeout or offline threshold");
     }
+    if (status.ok() && config.clockResolutionMs > kMaxClockResolutionMs)
+    {
+        status = MAX31865Status::Error(
+            MAX31865Error::InvalidArgument,
+            "invalid clock resolution",
+            static_cast<int32_t>(config.clockResolutionMs));
+    }
     if (!status.ok())
     {
         _lastOperation = status;
@@ -1660,6 +1690,9 @@ MAX31865Status MAX31865::begin(const MAX31865BeginConfig &config)
     _rtdConfig = config.rtd;
     _defaultOperationTimeoutMs = config.defaultOperationTimeoutMs;
     _offlineThreshold = config.offlineThreshold;
+    _clockResolutionMs = config.clockResolutionMs == 0U
+        ? kDefaultClockResolutionMs
+        : config.clockResolutionMs;
     enterFault();
 
     MAX31865OperationContext operation{};
@@ -1672,7 +1705,8 @@ MAX31865Status MAX31865::begin(const MAX31865BeginConfig &config)
         _transport.sleepMs(_transport.user, config.powerReadyDelayMs);
         const uint32_t afterSleep =
             _transport.nowMs(_transport.user);
-        if (elapsedMs(afterSleep, beforeSleep) < config.powerReadyDelayMs)
+        if (!sleepIsPlausible(
+                elapsedMs(afterSleep, beforeSleep), config.powerReadyDelayMs))
         {
             status = MAX31865Status::Error(
                 MAX31865Error::TimingUnavailable,
@@ -1844,7 +1878,15 @@ void MAX31865::scheduleFirstResult()
         ? max31865_cmd::SINGLE_CONVERSION_50HZ_MS
         : singleConversionTimeMs();
     _nextReadyMs = _transport.nowMs(_transport.user) +
-        conversionMs + kDeadlineClockQuantizationGuardMs;
+        guardedWaitMs(conversionMs);
+}
+
+uint32_t MAX31865::guardedWaitMs(uint32_t waitMs) const
+{
+    // The start can lie up to one clock step before its reading.
+    const uint32_t steps =
+        (waitMs + _clockResolutionMs - 1U) / _clockResolutionMs + 1U;
+    return steps * _clockResolutionMs;
 }
 
 void MAX31865::updateTimedReadiness(uint32_t nowMs)
@@ -2113,6 +2155,28 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
         }
     }
     return finishOperation(status, trackingFor(status, true), operation);
+}
+
+MAX31865Status MAX31865::invalidateDeviceState()
+{
+    if (_state == MAX31865State::Uninitialized)
+    {
+        _lastOperation = MAX31865Status::Error(
+            MAX31865Error::NotInitialized,
+            "driver is not initialized");
+        return _lastOperation;
+    }
+    if (_oneShotArmed)
+    {
+        // A chip that did not restart still finishes this conversion.
+        // recover() waits for that time and discards the result.
+        _oneShotCommitUncertain = true;
+    }
+    _hasLastFaultStatus = false;
+    _lastFaultStatus = 0U;
+    enterFault();
+    _lastOperation = MAX31865Status::Ok();
+    return _lastOperation;
 }
 
 MAX31865Status MAX31865::applyConfiguration(
@@ -2390,8 +2454,8 @@ MAX31865Status MAX31865::waitForFaultCycle(
         {
             return MAX31865Status::Ok();
         }
-        status = sleepWithinDeadline(
-            1000U, operation, MAX31865Error::OperationTimeout);
+        status = sleepOneClockStep(
+            operation, MAX31865Error::OperationTimeout);
         if (!status.ok())
         {
             return status;
@@ -2737,8 +2801,7 @@ MAX31865Status MAX31865::waitForReadyInternal(
                 MAX31865Error::NoData,
                 "fresh conversion is not ready");
         }
-        status = sleepWithinDeadline(
-            1000U,
+        status = sleepOneClockStep(
             operation,
             _transport.capabilities.hasDrdy
                 ? MAX31865Error::DrdyTimeout
@@ -2900,10 +2963,8 @@ MAX31865Status MAX31865::stopInternal(
             }
             if (!timeReached(now, _nextReadyMs))
             {
-                const MAX31865Status wait = sleepWithinDeadline(
-                    1000U,
-                    operation,
-                    MAX31865Error::OperationTimeout);
+                const MAX31865Status wait = sleepOneClockStep(
+                    operation, MAX31865Error::OperationTimeout);
                 if (!wait.ok())
                 {
                     return wait;
@@ -3087,10 +3148,8 @@ MAX31865Status MAX31865::stopInternal(
             }
             break;
         }
-        const MAX31865Status wait = sleepWithinDeadline(
-            1000U,
-            operation,
-            MAX31865Error::OperationTimeout);
+        const MAX31865Status wait = sleepOneClockStep(
+            operation, MAX31865Error::OperationTimeout);
         if (!wait.ok())
         {
             return wait;
@@ -3291,8 +3350,8 @@ MAX31865Status MAX31865::readSampleInternal(
                 updateTimedReadiness(now);
                 // The next nominal edge can refer to this same conversion.
                 // Bound freshness from consumption, keeping the phase intact.
-                _readGuardUntilMs = now + continuousConversionTimeMs() +
-                    kDeadlineClockQuantizationGuardMs;
+                _readGuardUntilMs =
+                    now + guardedWaitMs(continuousConversionTimeMs());
                 _readGuardActive = true;
             }
             else
@@ -3572,6 +3631,8 @@ MAX31865Status MAX31865::readSample(
     if ((status.ok() || status.code == MAX31865Error::DeviceFault) &&
         (candidate.flags & MAX31865_SAMPLE_FLAG_FRAME_VALID) != 0U)
     {
+        candidate.flags = static_cast<uint8_t>(
+            candidate.flags | MAX31865_SAMPLE_FLAG_MAY_BE_OLD);
         commitSample(out, candidate);
     }
     return finishOperation(status, trackingFor(status, true), operation);

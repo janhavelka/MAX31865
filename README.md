@@ -131,6 +131,9 @@ explains these choices against [MAX31865 Rev. 3, pp. 3–4, Note 5](https://www.
 - Check `stop(timeoutMs)` before releasing the bus. A successful stop
   restores idle bias. `end()` and destruction perform no I/O.
 - Successful `recover(timeoutMs)` returns to `Ready` with acquisition disarmed.
+- Call `invalidateDeviceState()` after the converter lost power or could have,
+  for example after a brownout or when its supply was switched. The driver
+  cannot see this in time. Then call `recover(timeoutMs)`.
 
 ## Examples and verification
 
