@@ -1,6 +1,7 @@
 #include "support/DriverFixture.h"
 #include "support/TestHarness.h"
 
+#include <initializer_list>
 #include <limits>
 
 using namespace max31865_test;
@@ -1055,6 +1056,33 @@ bool customMonotonicCoefficientsMayContainZeroTerms()
     return true;
 }
 
+bool straightCurveServesOtherResistors()
+{
+    // docs/api-overview.md, "Other resistors and thermistors".
+    DriverFixture fixture;
+    fixture.config.rtd = MAX31865RtdConfig{
+        10000.0F, 5000.0F, {0.005F, 0.0F, 0.0F}, 100U, -200.0F, 199.98F};
+    CHECK(fixture.begin().ok());
+    // Codes 0 and 32767 are the default thresholds, so they are faults.
+    for (const uint16_t code :
+         {uint16_t{1U}, uint16_t{16384U}, uint16_t{32766U}})
+    {
+        CHECK(fixture.scripted.device().enqueueSample(code));
+        MAX31865Sample sample{};
+        CHECK(fixture.driver.readOneShot(sample, 100U).ok());
+        CHECK_EQ(code, sample.rawCode);
+        CHECK_NEAR(static_cast<float>(code) * 10000.0F / 32768.0F,
+                   sample.resistanceOhms, 0.001F);
+    }
+    CHECK(fixture.driver.setFaultThresholdsResistance(
+        100.0F, 9000.0F, 100U).ok());
+    MAX31865FaultThresholds thresholds{};
+    CHECK(fixture.driver.readFaultThresholdsRaw(thresholds, 100U).ok());
+    CHECK_EQ(328U, thresholds.lowCode);
+    CHECK_EQ(29491U, thresholds.highCode);
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -1096,6 +1124,8 @@ int main()
         {"exact full-scale custom curve", customCurveMayReachTheLastRepresentableCode},
         {"PT1000 and timing", customPt1000ScalingAndTimingHelpersFollowConfiguration},
         {"custom coefficient zero terms",
-         customMonotonicCoefficientsMayContainZeroTerms}};
+         customMonotonicCoefficientsMayContainZeroTerms},
+        {"straight curve for other resistors",
+         straightCurveServesOtherResistors}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

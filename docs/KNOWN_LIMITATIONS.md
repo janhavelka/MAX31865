@@ -26,6 +26,11 @@
   restored, `invalidateDeviceState()` and then `recover()` return to `Ready`,
   but later reads need the pin again. To continue without it, call `end()`
   and then `begin(config)` with DRDY disabled in the transport.
+- The chip has no sign for a restart. In continuous mode the state then stays
+  `Converting`. With DRDY, `poll()` returns `NoData` without end. Without DRDY
+  it returns `ConversionOutOfRange`, because the result registers read zero.
+  Limit how long the application accepts this, then call
+  `invalidateDeviceState()` and `recover()`.
 - If the converter resets during a confirmed one-shot with wired DRDY,
   `poll()`, `readSingle()` and `stop()` do not detect the reset. With DRDY high
   and D2 clear, `stop()` returns `OperationTimeout`. Call `recover()` before

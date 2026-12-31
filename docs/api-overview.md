@@ -122,6 +122,24 @@ both encode that bit clear and differ primarily in physical routing; the driver
 retains the requested two/four-wire enum in its desired local image because a
 register read cannot distinguish them.
 
+### Other resistors and thermistors
+
+The chip measures any resistor up to RREF (Rev. 3, pp. 10-11). For a sensor
+without a platinum curve, set a straight line over the whole range and use only
+`resistanceOhms`. The application then calculates the temperature.
+
+```cpp
+config.rtd.referenceResistorOhms = 10000.0F;  // Your RREF.
+config.rtd.nominalResistanceOhms = 5000.0F;   // Half of RREF.
+config.rtd.coefficients = {0.005F, 0.0F, 0.0F};
+config.rtd.minimumTemperatureC = -200.0F;
+config.rtd.maximumTemperatureC = 199.98F;
+```
+
+`temperatureC` has no meaning with this line. Set thresholds with
+`setFaultThresholdsResistance()`. The resistance of an NTC falls with
+temperature, so its high threshold is the cold limit.
+
 ## Sampling
 
 `startContinuous(timeoutMs)` clears stale faults, enables VBIAS, waits the

@@ -1852,6 +1852,66 @@ bool uncertainOneShotTransferFailureWithHighDrdyCanRecover()
     return true;
 }
 
+bool oneShotStartsAtTheLateChipSelectEdge()
+{
+    // The chip starts a one-shot when CS goes high. If that edge fails, the
+    // command waits in the chip, and so does the conversion time.
+    for (const bool hasDrdy : {false, true})
+    {
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        fixture.scripted.resetLog();
+        for (const uint32_t ordinal : {4U, 5U})
+        {
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::ChipSelectDeassert, ordinal,
+                MAX31865Error::ChipSelectFailed)));
+        }
+        CHECK_EQ(MAX31865Error::RestoreFailed,
+                 fixture.driver.triggerSingleConversion(100U).code);
+        CHECK(fixture.scripted.device().chipSelected());
+        CHECK(!fixture.scripted.device().oneShotActive());
+        fixture.scripted.advanceTimeMs(200U);
+        fixture.scripted.resetLog();
+        const uint64_t edgeUs = fixture.scripted.timeUs();
+        CHECK(fixture.driver.recover(100U).ok());
+        CHECK(fixture.scripted.timeUs() - edgeUs >= 55000U);
+        CHECK(!fixture.scripted.device().conversionRunning());
+        CHECK_EQ(1U, fixture.scripted.device().conversionCount());
+    }
+    return true;
+}
+
+bool unreportedChipRestartInContinuousModeGivesNoValue()
+{
+    // Nothing in the chip shows a restart, so the state stays Converting.
+    for (const bool hasDrdy : {false, true})
+    {
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.device().powerOnReset();
+        MAX31865Sample sample{};
+        for (uint8_t round = 0U; round < 5U; ++round)
+        {
+            fixture.scripted.advanceTimeMs(60U);
+            CHECK_EQ(hasDrdy ? MAX31865Error::NoData
+                             : MAX31865Error::ConversionOutOfRange,
+                     fixture.driver.poll(sample).code);
+            CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+        }
+        CHECK_EQ(0U, sample.sampleCounter);
+        CHECK(fixture.driver.invalidateDeviceState().ok());
+        CHECK(fixture.driver.recover(100U).ok());
+        CHECK(fixture.scripted.device().enqueueSample(8192U));
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.advanceTimeMs(60U);
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK_EQ(8192U, sample.rawCode);
+    }
+    return true;
+}
+
 bool failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle()
 {
     for (uint8_t mode = 0U; mode < 2U; ++mode)
@@ -2495,6 +2555,10 @@ int main()
          faultBitObservationSurvivesFaultStatusTransferFailure},
         {"uncertain one-shot transfer recovers with high DRDY",
          uncertainOneShotTransferFailureWithHighDrdyCanRecover},
+        {"one-shot starts at the late chip select edge",
+         oneShotStartsAtTheLateChipSelectEdge},
+        {"unreported restart in continuous mode",
+         unreportedChipRestartInContinuousModeGivesNoValue},
         {"failed one-shot discard remains recoverable",
          failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle},
         {"every fault status read counts once",

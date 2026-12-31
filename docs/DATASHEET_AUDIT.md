@@ -87,7 +87,7 @@ with the header and with the register and field constants.
 | Fault status | p. 16 | `REG_FAULT_STATUS`, `FAULT_HIGH_THRESHOLD`, `FAULT_LOW_THRESHOLD`, `FAULT_REFIN_HIGH`, `FAULT_REFIN_LOW`, `FAULT_RTDIN_LOW`, `FAULT_OVER_UNDER_VOLTAGE` | `readFaultStatus()`, `decodeFaultStatus()` |
 | DRDY pin | pp. 8, 19 | | `dataReady()`, `poll()` with the optional pin |
 | All settings and the power-on image | pp. 13-16 | | `readConfiguration()`, `dumpRegisters()`, `restoreWritableDefaults()` |
-| Other resistors and thermistors | pp. 10-11 | | `codeToResistance()`, `setFaultThresholdsResistance()`. The curve of a thermistor is application code. |
+| Other resistors and thermistors | pp. 10-11 | | `codeToResistance()`, `setFaultThresholdsResistance()`. The curve of a thermistor is application code, see the [API overview](api-overview.md). |
 | Reset, sleep mode, device ID | pp. 7-18 | | Not possible. The chip has none of them. Bias off saves the current of the RTD. |
 
 ## SPI audit
