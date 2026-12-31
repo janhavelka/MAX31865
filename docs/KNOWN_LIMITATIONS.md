@@ -11,10 +11,10 @@
   `begin()`, `recover()` and every setting call therefore first write AAh
   to the low threshold LSB and read it back. This proves that a chip took a
   write during this call, not which chip it is. The last readback, `probe()`,
-  `readConfiguration()`, `stop()` and a `readSample()` in `Ready` also expect
-  zeros, so they do not notice a chip that is lost after this check.
-  `registerReadbackTest()` does. So does a sample read during a conversion,
-  because VBIAS must be on then.
+  `readConfiguration()`, the threshold reads, both fault detection runs,
+  `stop()` and a `readSample()` in `Ready` also expect zeros, so they do not
+  notice a chip that is lost after this check. `registerReadbackTest()` does.
+  So does a sample read during a conversion, because VBIAS must be on then.
 - The driver has one-sample freshness state, not a FIFO or queue. Accurate edge
   timestamps and lossless acquisition require application-owned DRDY capture,
   scheduling, and buffering.
@@ -22,6 +22,8 @@
   If DRDY stays high for two of the longest conversions, readiness checks and
   reads return `DrdyTimeout`. A latched D2 gives `DeviceFault` instead, also
   after the voltage fault is over, because then the converter had stopped.
+  Regular `readSample()` calls move this limit, so a broken pin then stays
+  unnoticed.
 - `DrdyTimeout` does not tell a broken DRDY line from a chip that restarted or
   is gone. `stop()` and `recover()` both end the wait. `stop()` compares the
   settings in the chip and enters `Fault` if they differ. If only the line is
@@ -29,14 +31,21 @@
   continue without it, call `end()` and then `begin(config)` with DRDY disabled
   in the transport.
 - The chip has no sign for a restart. Its result registers then read zero.
-  Without DRDY, the next read notices this, compares the settings, returns
-  `RegisterVerifyFailed` and enters `Fault`. Call `recover()` and start again.
-  With DRDY, no result comes. The state stays `Converting` and `poll()` returns
-  `DrdyTimeout`. Limit how long the application accepts this, then call
-  `stop()` or `recover()`. A `stop()` in continuous mode that follows no
-  `DrdyTimeout` does not compare the settings.
-- A missing chip is noticed in the same way, by a result 0000h or a fault byte
-  FFh. With DRDY and a bus that reads zeros, reads give `DrdyTimeout` first.
+  Without DRDY, the read of a conversion that ran during the restart notices
+  this, compares the settings, returns `RegisterVerifyFailed` and enters
+  `Fault`. Call `recover()` and start again. With DRDY, no result comes. The
+  state stays `Converting` and `poll()` returns `DrdyTimeout`. Limit how long
+  the application accepts this, then call `stop()` or `recover()`. A `stop()`
+  in continuous mode that follows no `DrdyTimeout` does not compare the
+  settings. After a voltage fault, `poll()` returns `DeviceFault` and reads no
+  result. Then call `recover()` instead of `stop()` if the chip could have
+  restarted.
+- A restart in `Ready` or before the trigger is not noticed, with or without
+  DRDY. The next results look normal, but the thresholds are the power-on
+  values, so threshold faults are missing. Call `probe()` before a start, or
+  `invalidateDeviceState()` and `recover()`.
+- A missing chip is noticed by a result 0000h or 0001h or a fault byte FFh.
+  With DRDY and a bus that reads zeros, reads give `DrdyTimeout` first.
   A fault byte 00h looks like "no fault", so `readFaultStatus()` alone does
   not notice such a bus. `probe()` does. One disturbed frame
   changes nothing, but if the comparison is disturbed too, sampling ends in

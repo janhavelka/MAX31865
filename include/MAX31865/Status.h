@@ -202,7 +202,8 @@ struct MAX31865Health
      * one. Readiness checks and stop() count too, so without DRDY one faulted
      * conversion can count twice: in the check and in the sample read. Raw
      * register reads, probe() and the FFh of a missing chip do not count. A
-     * result with D0 set counts also if the fault status could not be read.
+     * result with D0 set counts also if the fault status could not be read, so
+     * the frame FFFFh of a missing chip does count.
      */
     uint32_t faultObservationCount;
     uint32_t thresholdFaultObservationCount; ///< High/low threshold observations.

@@ -110,7 +110,8 @@ Use `max31865DefaultBeginConfig()` and replace every board-specific value:
 - `clockResolutionMs`: step of the `nowMs` clock, 1 to 1000 ms. Zero counts
   as 1. A FreeRTOS tick count at 100 Hz needs 10. Conversion waits last the
   time rounded up to whole steps plus one step. Use time limits longer than one
-  step, and for a blocking one-shot its wait plus two steps.
+  step, and for a blocking one-shot the VBIAS settling time (10.5 RC plus
+  1 ms), its wait and two steps.
 
 The default PT100 profile uses the [MAX31865 data-sheet coefficients](DATASHEET_AUDIT.md),
 400 ohm RREF and a -200 to +850 degree C domain. PT1000 typically uses a
@@ -202,10 +203,14 @@ commit frame and decoded-fault evidence while returning `DeviceFault`; its
 temperature is not marked data-valid. Optional channel and ready-timestamp
 metadata are supplied through `MAX31865ReadOptions`.
 
-If the chip is missing or, without DRDY, has restarted, a read returns
-`RegisterVerifyFailed` and enters `Fault`. Call `recover()`, then start again.
-The driver notices this by a result 0000h or a fault byte FFh and compares the
-settings only then, so a normal read sends no extra frame.
+If the chip is missing or, without DRDY, restarted during the conversion, a
+read returns `RegisterVerifyFailed` and enters `Fault`. Call `recover()`, then
+start again. The driver notices this by a result 0000h or 0001h or a fault byte
+FFh and compares the settings only then, so a normal read sends no extra frame.
+
+A restart in `Ready` or before the trigger is not noticed, with or without
+DRDY. The next results look normal, but the thresholds are the power-on values.
+Call `probe()` before a start, or `invalidateDeviceState()` and `recover()`.
 
 ## Faults and thresholds
 

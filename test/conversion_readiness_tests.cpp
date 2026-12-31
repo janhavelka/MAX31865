@@ -2047,6 +2047,10 @@ bool restartWithoutDrdyEndsTheTrust()
             CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
             CHECK(fixture.driver.health().configurationKnown);
             CHECK_EQ(1U, fixture.driver.health().droppedSampleCount);
+            CHECK_EQ(1U, fixture.driver.health().sampleFrameFailureCount);
+            CHECK_EQ(0U, fixture.driver.health().faultObservationCount);
+            // The result is used up, the next one needs its time.
+            CHECK_EQ(MAX31865Error::NoData, fixture.driver.poll(sample).code);
             fixture.scripted.advanceTimeMs(60U);
         }
         CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
@@ -2092,6 +2096,159 @@ MAX31865Status zeroRtdTransfer(
         memset(rx, 0, length);
     }
     return status;
+}
+
+bool restartWithVoltageFaultEndsTheTrust()
+{
+    // The latched fault sets D0, so the frame of the restarted chip is 0001h.
+    for (const bool hasDrdy : {false, true})
+    {
+        DriverFixture fixture(hasDrdy);
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 7000U};
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.advanceTimeMs(20U);
+        fixture.scripted.device().powerOnReset();
+        fixture.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        fixture.scripted.advanceTimeMs(100U);
+        MAX31865Sample sample{};
+        // This call reads no result.
+        CHECK_EQ(MAX31865Error::DeviceFault, fixture.driver.poll(sample).code);
+        CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+        const uint32_t faults = fixture.driver.health().faultObservationCount;
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.readSample(sample).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK_EQ(0U, sample.flags);
+        CHECK_EQ(faults + 1U, fixture.driver.health().faultObservationCount);
+        CHECK_EQ(1U, fixture.driver.health().droppedSampleCount);
+        fixture.scripted.device().setFaultInputs(0U);
+        CHECK(fixture.driver.recover(200U).ok());
+    }
+
+    // The same frame after a DrdyTimeout is no proof for stop().
+    for (const bool withRead : {false, true})
+    {
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 7000U};
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.device().powerOnReset();
+        fixture.scripted.advanceTimeMs(80U);
+        MAX31865Sample sample{};
+        CHECK_EQ(MAX31865Error::DrdyTimeout, fixture.driver.poll(sample).code);
+        fixture.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        if (withRead)
+        {
+            CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                     fixture.driver.readSample(sample).code);
+        }
+        CHECK(!fixture.driver.stop(300U).ok());
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    }
+    return true;
+}
+
+bool failedComparisonOfAOneShotEndsInFault()
+{
+    // Locks of poll(): the fault status, the result, then the two frames of the
+    // comparison.
+    for (const uint32_t lock : {3U, 4U})
+    {
+        DriverFixture fixture(false);
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 7000U};
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+        fixture.scripted.advanceTimeMs(20U);
+        fixture.scripted.device().powerOnReset();
+        fixture.scripted.advanceTimeMs(60U);
+        fixture.scripted.resetLog();
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::LockBus, lock, MAX31865Error::BusLockTimeout)));
+        MAX31865Sample sample{};
+        CHECK_EQ(MAX31865Error::BusLockTimeout,
+                 fixture.driver.poll(sample).code);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK(!fixture.driver.health().configurationKnown);
+        CHECK_EQ(0U, sample.flags);
+        CHECK_EQ(MAX31865Error::InvalidState,
+                 fixture.driver.readOneShot(sample, 200U).code);
+        CHECK(fixture.driver.recover(200U).ok());
+        CHECK(fixture.scripted.device().enqueueSample(8000U));
+        CHECK_EQ(MAX31865Error::DeviceFault,
+                 fixture.driver.readOneShot(sample, 200U).code);
+    }
+
+    // A chip that never converted also gives 0000h, but that is no result of a
+    // one-shot. The next read compares again.
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.resetLog();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::LockBus, 2U, MAX31865Error::BusLockTimeout)));
+    MAX31865Sample sample{};
+    CHECK_EQ(MAX31865Error::BusLockTimeout,
+             fixture.driver.readSample(sample).code);
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    return true;
+}
+
+bool shortedSensorKeepsItsFault()
+{
+    for (const bool hasDrdy : {false, true})
+    {
+        for (const bool continuous : {false, true})
+        {
+            DriverFixture fixture(hasDrdy);
+            fixture.config.initialDeviceConfig.thresholds = {1000U, 7000U};
+            CHECK(fixture.begin().ok());
+            for (uint8_t queued = 0U; queued < 8U; ++queued)
+            {
+                CHECK(fixture.scripted.device().enqueueSample(0U));
+            }
+            CHECK((continuous
+                       ? fixture.driver.startContinuous(100U)
+                       : fixture.driver.triggerSingleConversion(100U)).ok());
+            fixture.scripted.advanceTimeMs(60U);
+            fixture.scripted.resetLog();
+            MAX31865Sample sample{};
+            const MAX31865Status status = fixture.driver.poll(sample);
+            CHECK_EQ(MAX31865Error::DeviceFault, status.code);
+            CHECK_EQ(max31865_cmd::FAULT_LOW_THRESHOLD, status.detail);
+            CHECK_EQ(1U, sample.rawRegister);
+            CHECK_EQ(max31865_cmd::FAULT_LOW_THRESHOLD, sample.faultStatus.raw);
+            CHECK_EQ(continuous ? MAX31865State::Converting
+                                : MAX31865State::Ready,
+                     fixture.driver.state());
+            // The result, two frames of the comparison and the fault status.
+            CHECK_EQ(4U + (hasDrdy ? 0U : 1U) + (continuous ? 0U : 1U),
+                     fixture.scripted.matchingEventCount(EventKind::Transfer));
+            // Without DRDY the readiness check also reads the fault status.
+            const MAX31865Health health = fixture.driver.health();
+            CHECK_EQ(hasDrdy ? 1U : 2U, health.faultObservationCount);
+            CHECK(health.configurationKnown);
+            CHECK_EQ(MAX31865DriverState::READY, health.driverState);
+            if (!continuous)
+            {
+                continue;
+            }
+            // If the comparison fails, D0 still counts once.
+            fixture.scripted.advanceTimeMs(60U);
+            fixture.scripted.resetLog();
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::LockBus, 2U, MAX31865Error::BusLockTimeout)));
+            CHECK_EQ(MAX31865Error::BusLockTimeout,
+                     fixture.driver.readSample(sample).code);
+            CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+            CHECK_EQ(health.faultObservationCount + 1U,
+                     fixture.driver.health().faultObservationCount);
+            CHECK_EQ(MAX31865Error::DeviceFault,
+                     fixture.driver.readSample(sample).code);
+        }
+    }
+    return true;
 }
 
 bool goodChipKeepsTheTrustWithIdleLineAnswers()
@@ -3515,6 +3672,11 @@ int main()
          unreportedChipRestartInContinuousModeGivesNoValue},
         {"missing chip ends the trust", missingChipEndsTheTrust},
         {"restart without DRDY ends the trust", restartWithoutDrdyEndsTheTrust},
+        {"restart with a voltage fault ends the trust",
+         restartWithVoltageFaultEndsTheTrust},
+        {"failed comparison of a one-shot ends in Fault",
+         failedComparisonOfAOneShotEndsInFault},
+        {"shorted sensor keeps its fault", shortedSensorKeepsItsFault},
         {"good chip keeps the trust with idle line answers",
          goodChipKeepsTheTrustWithIdleLineAnswers},
         {"failed one-shot discard remains recoverable",

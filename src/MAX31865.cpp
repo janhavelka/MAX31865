@@ -3493,6 +3493,30 @@ MAX31865Status MAX31865::readSampleInternal(
         }
     }
 
+    if (candidate.rawCode == 0U)
+    {
+        // The result registers of a restarted chip and a bus without a chip
+        // that reads low also give this, a latched voltage fault adds D0. A
+        // curve can turn it into a value.
+        status = confirmSettings(operation);
+        if (!status.ok())
+        {
+            if (_oneShotArmed)
+            {
+                // No later result can repeat the comparison.
+                enterFault();
+            }
+            if (faultFlag)
+            {
+                saturatingIncrement(_faultObservationCount);
+            }
+            saturatingIncrement(_sampleFrameFailureCount);
+            saturatingIncrement(_droppedSampleCount);
+            (void)consumeConversion();
+            return status;
+        }
+    }
+
     if (faultFlag)
     {
         MAX31865FaultStatus fault{};
@@ -3538,18 +3562,9 @@ MAX31865Status MAX31865::readSampleInternal(
             fault.raw);
     }
 
-    if (candidate.rawRegister == 0U)
-    {
-        // The result registers of a restarted chip and a bus without a chip
-        // that reads low also give this. A curve can turn it into a value.
-        status = confirmSettings(operation);
-    }
-    if (status.ok())
-    {
-        // The chip did not restart, so this is a result, however old.
-        _resultMissing = false;
-        status = codeToResistance(candidate.rawCode, candidate.resistanceOhms);
-    }
+    // The chip did not restart, so this is a result, however old.
+    _resultMissing = false;
+    status = codeToResistance(candidate.rawCode, candidate.resistanceOhms);
     if (status.ok())
     {
         status = resistanceToTemperature(

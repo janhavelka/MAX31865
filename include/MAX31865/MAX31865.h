@@ -51,9 +51,9 @@ enum class MAX31865TrackingOutcome : uint8_t;
  * and the cleanup code in bits 7:0.
  *
  * The clock has 32 bits. The time from the start to the next clock reading
- * must stay within 4294907295 ms (49.7 days). A reading up to 60 s older than
+ * must stay within 4294905295 ms (49.7 days). A reading up to 60 s older than
  * the start counts as no progress. A clock set back by more than that ends a
- * limit or a conversion wait too early.
+ * limit or a conversion wait too early and can add millions to `overrunCount`.
  *
  * ### What each call does to the chip
  * A setting is gone after a power cycle. The chip has no memory, no wear and no
@@ -101,10 +101,11 @@ public:
      * (2- or 4-wire, 60 Hz, bias off, both thresholds 0), a bus that reads only
      * zeros looks the same. Each call that writes such settings therefore
      * first writes AAh to the low threshold LSB and reads it back. With these
-     * settings, probe(), readConfiguration(), stop() and a readSample() in
-     * Ready do not notice a chip that is lost after this check. A sample read
-     * during a conversion and registerReadbackTest() do. With any settings,
-     * readFaultStatus() cannot tell "no fault" from a bus that reads zeros.
+     * settings, probe(), readConfiguration(), the threshold reads, both fault
+     * detection runs, stop() and a readSample() in Ready do not notice a chip
+     * that is lost after this check. A sample read during a conversion and
+     * registerReadbackTest() do. With any settings, readFaultStatus() cannot
+     * tell "no fault" from a bus that reads zeros.
      */
     MAX31865Status begin(const MAX31865BeginConfig &config);
     /** @brief Zero-I/O, idempotent unbind restoring constructor defaults. */
@@ -252,11 +253,18 @@ public:
 
     /**
      * @name Synchronous sampling.
-     * A result frame 0000h or a fault byte FFh can come from a missing or
-     * restarted chip. The call then reads CONFIG and the thresholds, two more
-     * short frames. If they differ from what the chip must hold, the result is
-     * RegisterVerifyFailed, no sample is given and the state is Fault. Call
-     * recover(). A good chip gives neither value in normal use.
+     * A result frame 0000h or 0001h or a fault byte FFh can come from a missing
+     * or restarted chip. The call then reads CONFIG and the thresholds, two
+     * more short frames. If they differ from what the chip must hold, the
+     * result is RegisterVerifyFailed, no sample is given and the state is
+     * Fault. Call recover(). If this check of a one-shot result fails itself,
+     * the state is Fault too. A good chip gives such a frame with a shorted
+     * sensor or before its first conversion, and keeps its state.
+     *
+     * A chip that restarts in Ready is not noticed here: the next conversions
+     * run with the power-on thresholds. probe() notices it. After a voltage
+     * fault poll() reads no result, so call recover() instead of stop() if the
+     * chip could have restarted.
      */
     /** @{ */
     /**
@@ -271,9 +279,10 @@ public:
      * a 60/50 Hz notch that is 111/133 ms after the start of a one-shot,
      * 74/88 ms after startContinuous() and 37/43 ms after the last read result.
      * A readSample() that comes too early for a new result does not move this
-     * limit. It also ends poll(), readSingle() and readOneShot(). The state
-     * stays Converting until stop() or recover(). A result that still comes is
-     * read.
+     * limit, a later one does. Regular readSample() calls therefore hide a
+     * broken pin. The limit also ends poll(), readSingle() and readOneShot().
+     * The state stays Converting until stop() or recover(). A result that still
+     * comes is read.
      */
     MAX31865Status dataReady(bool &out);
     /**
