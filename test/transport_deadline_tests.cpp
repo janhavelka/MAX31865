@@ -2483,6 +2483,51 @@ bool allZeroSettingsNeedAnAnsweringChip()
                  fixture.driver.recover(200U).code);
         CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
     }
+
+    // The communication test cannot restore what a zero bus never held. With
+    // other settings, the verified restore proves the chip.
+    for (const bool allZero : {true, false})
+    {
+        DriverFixture fixture;
+        if (allZero)
+        {
+            fixture.config.initialDeviceConfig = zero;
+        }
+        CHECK(fixture.begin().ok());
+        uint8_t readBack = 0U;
+        CHECK(fixture.driver.registerReadbackTest(readBack, 100U).ok());
+        CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+        if (allZero)
+        {
+            fixture.scripted.device().disconnectAfterFrames(0U);
+        }
+        else
+        {
+            // Only the pattern reads back wrong.
+            fixture.scripted.device().setRegisterReadOverride(
+                max31865_cmd::REG_LOW_FAULT_LSB, 0x02U, 2U);
+        }
+        CHECK_EQ(MAX31865Error::RegisterVerifyFailed,
+                 fixture.driver.registerReadbackTest(readBack, 100U).code);
+        CHECK_EQ(allZero ? MAX31865State::Fault : MAX31865State::Ready,
+                 fixture.driver.state());
+        CHECK_EQ(!allZero, fixture.driver.health().configurationKnown);
+        fixture.scripted.device().reconnect();
+        CHECK(fixture.driver.recover(100U).ok());
+    }
+    {
+        // A failed transfer says nothing about the chip.
+        DriverFixture fixture;
+        fixture.config.initialDeviceConfig = zero;
+        CHECK(fixture.begin().ok());
+        fixture.scripted.resetLog();
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::Transfer, 2U, MAX31865Error::SpiTransferFailed)));
+        uint8_t readBack = 0U;
+        CHECK_EQ(MAX31865Error::SpiTransferFailed,
+                 fixture.driver.registerReadbackTest(readBack, 100U).code);
+        CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    }
     return true;
 }
 

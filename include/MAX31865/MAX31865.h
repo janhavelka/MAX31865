@@ -100,10 +100,11 @@ public:
      * written settings, not that it is a MAX31865. If all settings are zero
      * (2- or 4-wire, 60 Hz, bias off, both thresholds 0), a bus that reads only
      * zeros looks the same. Each call that writes such settings therefore
-     * first writes AAh to the low threshold LSB and reads it back. A chip that
-     * is lost after this check stays unnoticed with these settings, also by
-     * probe() and readConfiguration(). With any settings, readFaultStatus()
-     * cannot tell "no fault" from a bus that reads zeros.
+     * first writes AAh to the low threshold LSB and reads it back. With these
+     * settings, probe(), readConfiguration(), stop() and a readSample() in
+     * Ready do not notice a chip that is lost after this check. A sample read
+     * during a conversion and registerReadbackTest() do. With any settings,
+     * readFaultStatus() cannot tell "no fault" from a bus that reads zeros.
      */
     MAX31865Status begin(const MAX31865BeginConfig &config);
     /** @brief Zero-I/O, idempotent unbind restoring constructor defaults. */
@@ -504,6 +505,8 @@ public:
      * @brief Destructive threshold-byte write/read/restore communication test.
      * @note A committed pattern receives one no-wait restore attempt after
      * deadline expiry; readBack is published only after restore verification.
+     * @note A wrong readback with all settings zero ends in Fault, because the
+     * restore then proves nothing.
      */
     MAX31865Status registerReadbackTest(
         uint8_t &readBack,

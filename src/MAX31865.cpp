@@ -118,6 +118,13 @@ uint8_t persistentConfigByte(
     return value;
 }
 
+bool imageIsZero(const MAX31865DeviceConfig &config)
+{
+    // The low threshold is not above the high one, so both are zero then.
+    return config.thresholds.highCode == 0U &&
+        persistentConfigByte(config, config.biasEnabled, false) == 0U;
+}
+
 uint16_t joinedRegister(const uint8_t bytes[2])
 {
     return static_cast<uint16_t>(
@@ -1443,9 +1450,8 @@ MAX31865Status MAX31865::applyConfigurationInternal(
     const bool safeConfigWritten = status.ok();
     const uint8_t finalConfig = persistentConfigByte(
         config, config.biasEnabled, false);
-    if (status.ok() && finalConfig == 0U && config.thresholds.highCode == 0U)
+    if (status.ok() && imageIsZero(config))
     {
-        // The low threshold is not above the high one, so every byte is zero.
         // A bus without a chip that reads zeros would pass the readback below.
         status = provePresence(operation);
     }
@@ -4638,6 +4644,13 @@ MAX31865Status MAX31865::registerReadbackTest(
         {
             // Verified restoration also resolves any prior CS uncertainty.
             _state = MAX31865State::Ready;
+            if (status.code == MAX31865Error::RegisterVerifyFailed &&
+                imageIsZero(_desiredConfig))
+            {
+                // A bus without a chip that reads zeros passes this readback,
+                // and the pattern did not come back.
+                enterFault();
+            }
         }
     }
     if (!cleanup.ok())
