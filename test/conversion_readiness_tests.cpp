@@ -448,7 +448,7 @@ bool timedGpioFailureRetainsFailureAndDeadlineProvenance()
         10000U)));
 
     bool ready = true;
-    CHECK_EQ(MAX31865Error::OperationTimeout,
+    CHECK_EQ(MAX31865Error::GpioFailed,
              fixture.driver.dataReady(ready, 10U).code);
     CHECK(ready);
     const MAX31865Health health = fixture.driver.health();
@@ -2362,6 +2362,72 @@ bool waitsLastWholeClockStepsPlusOne()
     return true;
 }
 
+bool laterTimeoutKeepsTheEarlierError()
+{
+    // The clock passes the limit at the last reading of each call.
+    for (uint8_t step = 0U; step < 4U; ++step)
+    {
+        uint32_t readings = 0U;
+        for (const bool late : {false, true})
+        {
+            DriverFixture fixture;
+            CHECK(fixture.begin().ok());
+            MAX31865Sample sample{};
+            MAX31865Error expected = MAX31865Error::GpioFailed;
+            if (step == 1U)
+            {
+                // An uncertain one-shot, 4th frame of the start.
+                fixture.scripted.resetLog();
+                CHECK(fixture.scripted.addFailure(makeFailure(
+                    EventKind::Transfer, 4U,
+                    MAX31865Error::SpiTransferFailed)));
+                CHECK(!fixture.driver.triggerSingleConversion(10U).ok());
+                fixture.scripted.advanceTimeMs(60U);
+            }
+            if (step >= 2U)
+            {
+                CHECK(fixture.scripted.device().enqueueSample(
+                    1U, step == 2U ? 0U : 0x80U));
+                CHECK(fixture.driver.startContinuous(100U).ok());
+                fixture.scripted.advanceTimeMs(56U);
+                expected = step == 2U ? MAX31865Error::ConversionOutOfRange
+                                      : MAX31865Error::SpiTransferFailed;
+            }
+            fixture.scripted.clearFailures();
+            fixture.scripted.resetLog();
+            if (step < 2U)
+            {
+                CHECK(fixture.scripted.addFailure(makeFailure(
+                    EventKind::ReadDrdy, 1U, MAX31865Error::GpioFailed,
+                    FailureEffect::NotApplied, late ? 100000U : 0U)));
+            }
+            else if (step == 3U)
+            {
+                CHECK(fixture.scripted.addFailure(makeFailure(
+                    EventKind::Transfer, 2U,
+                    MAX31865Error::SpiTransferFailed)));
+            }
+            const uint32_t before = fixture.scripted.nowMsCallCount();
+            const uint32_t timeouts =
+                fixture.driver.health().operationTimeoutCount;
+            if (late && step >= 2U)
+            {
+                fixture.scripted.setNowMsAdvanceUsOnCall(
+                    before + readings, 100000U);
+            }
+            const MAX31865Status status = step == 0U
+                ? fixture.driver.startContinuous(100U)
+                : step == 1U ? fixture.driver.recover(100U)
+                             : fixture.driver.readSample(sample, 100U);
+            readings = fixture.scripted.nowMsCallCount() - before;
+            CHECK_EQ(expected, status.code);
+            CHECK_EQ(timeouts + (late ? 1U : 0U),
+                     fixture.driver.health().operationTimeoutCount);
+        }
+    }
+    return true;
+}
+
 bool sampleVectorsGiveEachConversionOnce()
 {
     // Group [sample], ids 01 to 03.
@@ -2567,6 +2633,8 @@ int main()
          stopThatCannotRestoreIdleEndsInFault},
         {"waits last whole clock steps plus one",
          waitsLastWholeClockStepsPlusOne},
+        {"later timeout keeps the earlier error",
+         laterTimeoutKeepsTheEarlierError},
         {"sample vectors", sampleVectorsGiveEachConversionOnce},
         {"immediate read marks a sample that may be old",
          immediateReadMarksASampleThatMayBeOld},

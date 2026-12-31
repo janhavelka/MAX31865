@@ -800,6 +800,20 @@ MAX31865OperationContext MAX31865::beginCleanup(
     return cleanup;
 }
 
+MAX31865Status MAX31865::keepFirstError(
+    const MAX31865Status &first,
+    MAX31865OperationContext &operation) const
+{
+    if (!deadlineExpired(operation))
+    {
+        return first;
+    }
+    // Also with an earlier error this notes the timeout for its counter.
+    const MAX31865Status timeout =
+        timeoutStatus(MAX31865Error::OperationTimeout, operation);
+    return first.ok() ? timeout : first;
+}
+
 bool MAX31865::deadlineExpired(
     const MAX31865OperationContext &operation) const
 {
@@ -928,10 +942,7 @@ MAX31865Status MAX31865::synchronizeChipSelect(
             {
                 saturatingIncrement(_busLockFailureCount);
             }
-            return deadlineExpired(operation)
-                ? timeoutStatus(
-                      MAX31865Error::OperationTimeout, operation)
-                : status;
+            return keepFirstError(status, operation);
         }
         locked = true;
         if (deadlineExpired(operation) && !framingWasUncertain)
@@ -955,19 +966,7 @@ MAX31865Status MAX31865::synchronizeChipSelect(
             saturatingIncrement(_chipSelectFailureCount);
             enterFault();
         }
-        if (deadlineExpired(operation))
-        {
-            if (status.code == MAX31865Error::ChipSelectFailed)
-            {
-                (void)timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-            else
-            {
-                status = timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-        }
+        status = keepFirstError(status, operation);
     }
     else
     {
@@ -990,19 +989,7 @@ MAX31865Status MAX31865::synchronizeChipSelect(
     if (locked)
     {
         _transport.unlockBus(_transport.user);
-        if (deadlineExpired(operation))
-        {
-            if (status.code == MAX31865Error::ChipSelectFailed)
-            {
-                (void)timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-            else
-            {
-                status = timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-        }
+        status = keepFirstError(status, operation);
     }
     return status;
 }
@@ -1030,10 +1017,7 @@ MAX31865Status MAX31865::openSession(
             {
                 saturatingIncrement(_busLockFailureCount);
             }
-            return deadlineExpired(operation)
-                ? timeoutStatus(
-                      MAX31865Error::OperationTimeout, operation)
-                : status;
+            return keepFirstError(status, operation);
         }
         session.locked = true;
     }
@@ -1063,9 +1047,7 @@ MAX31865Status MAX31865::openSession(
             // proven inactive CS level remains authoritative.
             _chipSelectUncertain = false;
         }
-        return deadlineExpired(operation)
-            ? timeoutStatus(MAX31865Error::OperationTimeout, operation)
-            : status;
+        return keepFirstError(status, operation);
     }
     session.selected = true;
     _chipSelectUncertain = false;
@@ -1146,14 +1128,7 @@ MAX31865Status MAX31865::closeSession(
                 saturatingIncrement(_chipSelectFailureCount);
             }
             enterFault();
-            if (deadlineExpired(operation))
-            {
-                // The safety/framing failure remains terminal, while timeout
-                // provenance records that its callback also exhausted the
-                // whole-operation budget.
-                (void)timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
+            status = keepFirstError(status, operation);
         }
         else
         {
@@ -1176,19 +1151,7 @@ MAX31865Status MAX31865::closeSession(
     if (session.locked)
     {
         _transport.unlockBus(_transport.user);
-        if (deadlineExpired(operation))
-        {
-            if (status.code == MAX31865Error::ChipSelectFailed)
-            {
-                (void)timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-            else
-            {
-                status = timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-        }
+        status = keepFirstError(status, operation);
     }
     return status;
 }
@@ -1229,11 +1192,10 @@ MAX31865Status MAX31865::transact(
     }
     if (cleanup.code == MAX31865Error::OperationTimeout)
     {
-        // Once cleanup crosses the whole-operation deadline, that boundedness
-        // result takes precedence while the originating role counter retains
-        // any earlier callback failure. A successfully deasserted frame may
-        // still be committed and is tracked above.
-        return cleanup;
+        // An earlier error stays the result. The timeout is in its counter.
+        // A successfully deasserted frame may still be committed and is
+        // tracked above.
+        return primary.ok() ? cleanup : primary;
     }
     if (!cleanup.ok())
     {
@@ -2645,11 +2607,7 @@ MAX31865Status MAX31865::flushRtdReadyState(
                 MAX31865Error::GpioFailed,
                 "DRDY remained low after RTD acknowledgement");
         }
-        if (deadlineExpired(operation))
-        {
-            status = timeoutStatus(
-                MAX31865Error::OperationTimeout, operation);
-        }
+        status = keepFirstError(status, operation);
     }
     return status;
 }
@@ -2688,10 +2646,7 @@ MAX31865Status MAX31865::dataReadyInternal(
                 saturatingIncrement(_gpioFailureCount);
             }
         }
-        if (deadlineExpired(operation))
-        {
-            return timeoutStatus(MAX31865Error::OperationTimeout, operation);
-        }
+        status = keepFirstError(status, operation);
         if (!status.ok())
         {
             return status;
@@ -2991,11 +2946,7 @@ MAX31865Status MAX31865::stopInternal(
                         saturatingIncrement(_gpioFailureCount);
                     }
                 }
-                if (deadlineExpired(operation))
-                {
-                    return timeoutStatus(
-                        MAX31865Error::OperationTimeout, operation);
-                }
+                gpio = keepFirstError(gpio, operation);
                 if (!gpio.ok())
                 {
                     return gpio;
@@ -3415,8 +3366,8 @@ MAX31865Status MAX31865::readSampleInternal(
     {
         saturatingIncrement(_sampleFrameFailureCount);
         saturatingIncrement(_droppedSampleCount);
-        const MAX31865Status consumption = consumeConversion();
-        return consumption.ok() ? status : consumption;
+        (void)consumeConversion();
+        return status;
     }
     candidate.flags = MAX31865_SAMPLE_FLAG_FRAME_VALID;
     if (_transport.nowUs != nullptr)
@@ -3464,8 +3415,8 @@ MAX31865Status MAX31865::readSampleInternal(
         {
             saturatingIncrement(_sampleFrameFailureCount);
             saturatingIncrement(_droppedSampleCount);
-            const MAX31865Status consumption = consumeConversion();
-            return consumption.ok() ? status : consumption;
+            (void)consumeConversion();
+            return status;
         }
         candidate.faultStatus = fault;
         candidate.flags = static_cast<uint8_t>(
@@ -3504,8 +3455,8 @@ MAX31865Status MAX31865::readSampleInternal(
     {
         saturatingIncrement(_sampleFrameFailureCount);
         saturatingIncrement(_droppedSampleCount);
-        const MAX31865Status consumption = consumeConversion();
-        return consumption.ok() ? status : consumption;
+        (void)consumeConversion();
+        return status;
     }
 
     const MAX31865Status consumption = consumeConversion();

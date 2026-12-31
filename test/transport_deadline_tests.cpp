@@ -949,7 +949,7 @@ bool cleanupPhaseDeadlineMatrixIsBoundedAndTransactional()
     return true;
 }
 
-bool cleanupTimeoutTakesPrecedenceAndRetainsOriginCounters()
+bool cleanupTimeoutKeepsTheEarlierErrorAndCounts()
 {
     DriverFixture fixture;
     CHECK(fixture.begin().ok());
@@ -963,7 +963,7 @@ bool cleanupTimeoutTakesPrecedenceAndRetainsOriginCounters()
         2U,
         10000U)));
     uint8_t output = 0xA5U;
-    CHECK_EQ(MAX31865Error::OperationTimeout,
+    CHECK_EQ(MAX31865Error::SpiTransferFailed,
              fixture.driver.readRegister(
                  max31865_cmd::REG_CONFIG,
                  output,
@@ -1012,7 +1012,7 @@ bool cleanupFailureRetainsEarlierDeadlineObservation()
     return true;
 }
 
-bool timedLockFailuresClassifyWholeOperationTimeout()
+bool timedLockFailuresStayTheResultAndCountTheTimeout()
 {
     const MAX31865Error failures[] = {
         MAX31865Error::BusLockTimeout,
@@ -1029,7 +1029,7 @@ bool timedLockFailuresClassifyWholeOperationTimeout()
             FailureEffect::NotApplied,
             10000U)));
         uint8_t output = 0xA5U;
-        CHECK_EQ(MAX31865Error::OperationTimeout,
+        CHECK_EQ(failure,
                  fixture.driver.readRegister(
                      max31865_cmd::REG_CONFIG,
                      output,
@@ -1048,10 +1048,26 @@ bool timedLockFailuresClassifyWholeOperationTimeout()
         CHECK_EQ(MAX31865State::Ready, health.state);
         CHECK(health.configurationKnown);
     }
+
+    // The same for a chip select that fails late.
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.resetLog();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::ChipSelectAssert,
+        1U,
+        MAX31865Error::ChipSelectFailed,
+        FailureEffect::NotApplied,
+        10000U)));
+    uint8_t output = 0U;
+    CHECK_EQ(MAX31865Error::ChipSelectFailed,
+             fixture.driver.readRegister(
+                 max31865_cmd::REG_CONFIG, output, 10U).code);
+    CHECK_EQ(1U, fixture.driver.health().operationTimeoutCount);
     return true;
 }
 
-bool timedSynchronizationLockFailureClassifiesOperationTimeout()
+bool timedSynchronizationLockFailureStaysTheResult()
 {
     DriverFixture fixture;
     CHECK(fixture.begin().ok());
@@ -1063,7 +1079,7 @@ bool timedSynchronizationLockFailureClassifiesOperationTimeout()
         MAX31865Error::BusLockFailed,
         FailureEffect::NotApplied,
         100000U)));
-    CHECK_EQ(MAX31865Error::OperationTimeout,
+    CHECK_EQ(MAX31865Error::BusLockFailed,
              fixture.driver.recover(100U).code);
     const MAX31865Health after = fixture.driver.health();
     CHECK_EQ(before.busLockFailureCount + 1U,
@@ -1986,12 +2002,11 @@ bool zeroBudgetOneShotCleanupHasAFixedPassLimit()
     const MAX31865Status status =
         fixture.driver.triggerSingleConversion(10000U);
     CHECK_EQ(MAX31865Error::RestoreFailed, status.code);
-    // The original D5 frame crossed its cleanup deadline, whose boundedness
-    // result takes precedence while the role counter retains the SPI failure.
-    // The outer safety stop then composes that primary timeout with exhaustion
-    // of its own fixed no-wait pass budget.
+    // The original D5 frame failed and then crossed its deadline. The failure
+    // stays first. The outer safety stop then composes it with exhaustion of
+    // its own fixed no-wait pass budget.
     const int32_t expectedDetail = static_cast<int32_t>(
-        (static_cast<uint32_t>(MAX31865Error::OperationTimeout) << 8U) |
+        (static_cast<uint32_t>(MAX31865Error::SpiTransferFailed) << 8U) |
         static_cast<uint32_t>(MAX31865Error::OperationTimeout));
     CHECK_EQ(expectedDetail, status.detail);
 
@@ -3134,8 +3149,8 @@ bool twoDriversDoNotInfluenceEachOther()
 
 bool jobEndVectorsKeepTheFirstResult()
 {
-    // Group [job_end], ids 01, 02, 04, 06 and 07. Both codes of a failed
-    // cleanup stand in the detail of RestoreFailed.
+    // Group [job_end], ids 01 to 07. Both codes of a failed cleanup stand in
+    // the detail of RestoreFailed, a later timeout in operationTimeoutCount.
     struct Vector
     {
         const char *id;
@@ -3153,6 +3168,10 @@ bool jobEndVectorsKeepTheFirstResult()
         {"job_end-02", false, true, true, MAX31865Error::RestoreFailed,
          both(MAX31865Error::OperationTimeout,
               MAX31865Error::ChipSelectFailed)},
+        {"job_end-03", true, true, false, MAX31865Error::SpiTransferFailed, 0},
+        {"job_end-05", true, true, true, MAX31865Error::RestoreFailed,
+         both(MAX31865Error::SpiTransferFailed,
+              MAX31865Error::ChipSelectFailed)},
         {"job_end-04", true, false, true, MAX31865Error::RestoreFailed,
          both(MAX31865Error::SpiTransferFailed,
               MAX31865Error::ChipSelectFailed)},
@@ -3167,7 +3186,8 @@ bool jobEndVectorsKeepTheFirstResult()
         if (vector.transferFails)
         {
             CHECK(fixture.scripted.addFailure(makeFailure(
-                EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+                EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed,
+                FailureEffect::NotApplied, elapsedUs)));
         }
         else
         {
@@ -3190,6 +3210,8 @@ bool jobEndVectorsKeepTheFirstResult()
                     static_cast<long>(status.detail));
             return false;
         }
+        CHECK_EQ(vector.limitPasses ? 1U : 0U,
+                 fixture.driver.health().operationTimeoutCount);
         // The limit passes after the end of the call: nothing changes.
         fixture.scripted.advanceTimeMs(1000U);
         CHECK_EQ(vector.code, fixture.driver.lastOperationStatus().code);
@@ -3366,14 +3388,14 @@ int main()
          deadlineExpiryAfterCsAssertionSkipsSetupAndTransferButCleansUp},
         {"cleanup phase deadline matrix",
          cleanupPhaseDeadlineMatrixIsBoundedAndTransactional},
-        {"cleanup timeout precedence",
-         cleanupTimeoutTakesPrecedenceAndRetainsOriginCounters},
+        {"cleanup timeout keeps the earlier error",
+         cleanupTimeoutKeepsTheEarlierErrorAndCounts},
         {"cleanup failure timeout provenance",
          cleanupFailureRetainsEarlierDeadlineObservation},
-        {"timed lock failure timeout classification",
-         timedLockFailuresClassifyWholeOperationTimeout},
+        {"timed lock failure stays the result",
+         timedLockFailuresStayTheResultAndCountTheTimeout},
         {"timed synchronization lock failure",
-         timedSynchronizationLockFailureClassifiesOperationTimeout},
+         timedSynchronizationLockFailureStaysTheResult},
         {"timed synchronization lock success deasserts uncertain CS",
          timedSynchronizationLockSuccessStillDeassertsUncertainChipSelect},
         {"timed synchronization deassert failure retains safety status",

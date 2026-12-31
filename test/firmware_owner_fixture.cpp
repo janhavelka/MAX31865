@@ -862,7 +862,7 @@ bool sharedArbiterDeadlineAndHealthBoundary()
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - started)
             .count();
-    CHECK_EQ(FirmwareRtdEvent::OperationTimeout, first.event);
+    CHECK_EQ(FirmwareRtdEvent::BusLockTimeout, first.event);
     CHECK(nativeElapsed >= FIRMWARE_OWNER_CALL_BUDGET_MS);
     CHECK(nativeElapsed <=
           FIRMWARE_OWNER_CALL_BUDGET_MS +
@@ -880,7 +880,7 @@ bool sharedArbiterDeadlineAndHealthBoundary()
     for (uint32_t attempt = 1U; attempt < 3U; ++attempt)
     {
         CHECK_EQ(
-            FirmwareRtdEvent::OperationTimeout,
+            FirmwareRtdEvent::BusLockTimeout,
             application
                 .startContinuous(
                     FIRMWARE_OWNER_CALL_BUDGET_MS,

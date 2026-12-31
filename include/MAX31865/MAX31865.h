@@ -45,6 +45,11 @@ enum class MAX31865TrackingOutcome : uint8_t;
  * transfer succeeded but was too late, the result is OperationTimeout. begin()
  * adds `powerReadyDelayMs`.
  *
+ * If more than one step fails, the call returns the first error. A limit that
+ * passes after it only counts in `operationTimeoutCount`. If the cleanup fails
+ * too, the result is RestoreFailed with the first code in bits 15:8 of `detail`
+ * and the cleanup code in bits 7:0.
+ *
  * The clock has 32 bits. The time from the start to the next clock reading
  * must stay within 4294907295 ms (49.7 days). A reading up to 60 s older than
  * the start counts as no progress.
@@ -486,6 +491,9 @@ private:
     MAX31865OperationContext beginCleanup(
         MAX31865OperationContext &operation,
         MAX31865Status &primary) const;
+    MAX31865Status keepFirstError(
+        const MAX31865Status &first,
+        MAX31865OperationContext &operation) const;
     uint32_t deadlineRemainingMs(const MAX31865OperationContext &operation) const;
     bool deadlineExpired(const MAX31865OperationContext &operation) const;
     MAX31865Status sleepWithinDeadline(

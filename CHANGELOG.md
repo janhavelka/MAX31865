@@ -55,6 +55,9 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- A call that fails and then also misses its limit returns the first error, for
+  example `SpiTransferFailed` or `BusLockTimeout`. It returned
+  `OperationTimeout`. The timeout still counts in `operationTimeoutCount`.
 - A clock reading up to 60 s older than the start of a call counts as no
   progress. It ended the call with `OperationTimeout` before.
 - Every FAULT_STATUS read that shows a fault now counts in the fault
