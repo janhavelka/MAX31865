@@ -372,7 +372,13 @@ public:
     MAX31865Status setFaultThresholdsRaw(
         const MAX31865FaultThresholds &thresholds,
         uint32_t timeoutMs);
-    /** @brief Read raw thresholds; preserves out on any failure. */
+    /**
+     * @brief Read raw thresholds; preserves out on any failure.
+     * @note Success says that the read worked. If the values differ from the
+     * desired settings (D0 of each threshold LSB is ignored), for example after
+     * a chip reset, the state becomes Fault and recover() restores them. The
+     * two calls below do the same.
+     */
     MAX31865Status readFaultThresholdsRaw(
         MAX31865FaultThresholds &out,
         uint32_t timeoutMs);
@@ -391,7 +397,12 @@ public:
         float lowC,
         float highC,
         uint32_t timeoutMs);
-    /** @brief Read temperature thresholds; preserves both outputs on failure. */
+    /**
+     * @brief Read temperature thresholds; preserves both outputs on failure.
+     * @note Thresholds outside the temperature range, such as the power-on
+     * values, give an error. The state becomes Fault then too if they differ
+     * from the desired settings.
+     */
     MAX31865Status readFaultThresholdsTemperature(
         float &lowC,
         float &highC,
@@ -567,6 +578,9 @@ private:
     bool matchesDesiredImage(
         uint8_t config,
         const uint8_t thresholds[4]) const;
+    MAX31865Status readThresholdBytes(
+        uint8_t (&bytes)[4],
+        MAX31865OperationContext &operation);
     MAX31865Status verifyDesiredImage(MAX31865OperationContext &operation);
     MAX31865Status provePresence(MAX31865OperationContext &operation);
     MAX31865Status applyConfigurationInternal(

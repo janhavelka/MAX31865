@@ -2877,11 +2877,15 @@ bool lostChipNeverLooksLikeAMeasurement()
         float lowC = 0.0F;
         float highC = 0.0F;
         MAX31865FaultThresholds thresholds{};
+        // The values are returned, but the trust ends with the first call.
         CHECK(fixture.driver.readFaultThresholdsRaw(thresholds, 100U).ok());
-        CHECK(fixture.driver.readFaultThresholdsResistance(
-            ohms, moreOhms, 100U).ok());
-        CHECK(!fixture.driver.readFaultThresholdsTemperature(
-            lowC, highC, 100U).ok());
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK_EQ(MAX31865Error::InvalidState,
+                 fixture.driver.readFaultThresholdsResistance(
+                     ohms, moreOhms, 100U).code);
+        CHECK_EQ(MAX31865Error::InvalidState,
+                 fixture.driver.readFaultThresholdsTemperature(
+                     lowC, highC, 100U).code);
         MAX31865DeviceInfo info{};
         DriverFixture probed;
         CHECK(probed.begin().ok());
@@ -3540,6 +3544,89 @@ bool healthVectorsCountFailuresInARow()
     return true;
 }
 
+bool thresholdReadsEndTheTrustInAResetChip()
+{
+    struct Change
+    {
+        uint8_t address; // 0 is a reset of the chip.
+        uint8_t value;
+        bool trusted;
+        uint16_t lowCode;
+        uint16_t highCode;
+    };
+    // 8500 is 42h 68h and 7000 is 36h B0h. D0 is not defined.
+    const Change changes[] = {
+        {4U, 0x68U, true, 7000U, 8500U},  {4U, 0x69U, true, 7000U, 8500U},
+        {6U, 0xB1U, true, 7000U, 8500U},  {4U, 0x6AU, false, 7000U, 8501U},
+        {6U, 0xB2U, false, 7001U, 8500U}, {0U, 0U, false, 0U, 0x7FFFU}};
+    for (uint8_t kind = 0U; kind < 3U; ++kind)
+    {
+        for (const Change &change : changes)
+        {
+            DriverFixture fixture;
+            fixture.config.initialDeviceConfig.thresholds = {7000U, 8500U};
+            CHECK(fixture.begin().ok());
+            const bool reset = change.address == 0U;
+            if (reset)
+            {
+                fixture.scripted.device().powerOnReset();
+            }
+            else
+            {
+                fixture.scripted.device().setRegisterReadOverride(
+                    change.address, change.value, 1U);
+            }
+            fixture.scripted.resetLog();
+            MAX31865FaultThresholds raw{1U, 2U};
+            float low = -1.0F;
+            float high = -1.0F;
+            const MAX31865Status status =
+                kind == 0U ? fixture.driver.readFaultThresholdsRaw(raw, 100U)
+                : kind == 1U
+                ? fixture.driver.readFaultThresholdsResistance(
+                      low, high, 100U)
+                : fixture.driver.readFaultThresholdsTemperature(
+                      low, high, 100U);
+            CHECK_EQ(change.trusted ? MAX31865State::Ready
+                                    : MAX31865State::Fault,
+                     fixture.driver.state());
+            CHECK_EQ(change.trusted,
+                     fixture.driver.health().configurationKnown);
+            CHECK_EQ(1U, fixture.scripted.matchingEventCount(
+                             EventKind::Transfer));
+            CHECK_EQ(0U, writeFrameCount(fixture.scripted));
+            // The power-on codes have no temperature.
+            CHECK_EQ(kind != 2U || !reset, status.ok());
+            if (kind == 0U)
+            {
+                CHECK_EQ(change.lowCode, raw.lowCode);
+                CHECK_EQ(change.highCode, raw.highCode);
+            }
+            else if (status.ok())
+            {
+                CHECK(high > low);
+                CHECK(low > (kind == 1U && !reset ? 85.0F : -40.0F));
+            }
+            CHECK_EQ(change.trusted,
+                     fixture.driver.startContinuous(100U).ok());
+            CHECK(fixture.driver.recover(100U).ok());
+            CHECK_EQ(0x42U, fixture.scripted.device().registerValue(3U));
+        }
+    }
+
+    // A failed read says nothing about the settings.
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.resetLog();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+    MAX31865FaultThresholds raw{};
+    CHECK_EQ(MAX31865Error::SpiTransferFailed,
+             fixture.driver.readFaultThresholdsRaw(raw, 100U).code);
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    return true;
+}
+
 bool sensorFaultClearsTheFailuresInARow()
 {
     DriverFixture fixture;
@@ -3707,6 +3794,8 @@ int main()
          desiredConfigurationIsReadableInEveryState},
         {"health vectors", healthVectorsCountFailuresInARow},
         {"a sensor fault clears the failures in a row",
-         sensorFaultClearsTheFailuresInARow}};
+         sensorFaultClearsTheFailuresInARow},
+        {"threshold reads end the trust in a reset chip",
+         thresholdReadsEndTheTrustInAResetChip}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

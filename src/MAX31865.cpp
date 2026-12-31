@@ -4003,6 +4003,25 @@ MAX31865Status MAX31865::setFaultThresholdsRaw(
     return applyConfiguration(candidate, timeoutMs);
 }
 
+MAX31865Status MAX31865::readThresholdBytes(
+    uint8_t (&bytes)[4],
+    MAX31865OperationContext &operation)
+{
+    const MAX31865Status status = readRegistersInternal(
+        max31865_cmd::REG_HIGH_FAULT_MSB,
+        bytes,
+        sizeof(bytes),
+        operation);
+    const uint8_t desiredConfigByte = persistentConfigByte(
+        _desiredConfig, _desiredConfig.biasEnabled, false);
+    if (status.ok() && !matchesDesiredImage(desiredConfigByte, bytes))
+    {
+        // As in readConfiguration(): the chip lost the verified settings.
+        enterFault();
+    }
+    return status;
+}
+
 MAX31865Status MAX31865::readFaultThresholdsRaw(
     MAX31865FaultThresholds &out,
     uint32_t timeoutMs)
@@ -4020,11 +4039,7 @@ MAX31865Status MAX31865::readFaultThresholdsRaw(
     uint8_t bytes[4]{};
     if (status.ok())
     {
-        status = readRegistersInternal(
-            max31865_cmd::REG_HIGH_FAULT_MSB,
-            bytes,
-            sizeof(bytes),
-            operation);
+        status = readThresholdBytes(bytes, operation);
     }
     MAX31865FaultThresholds candidate{};
     if (status.ok())
@@ -4108,11 +4123,7 @@ MAX31865Status MAX31865::readFaultThresholdsResistance(
     float candidateHigh = 0.0F;
     if (status.ok())
     {
-        status = readRegistersInternal(
-            max31865_cmd::REG_HIGH_FAULT_MSB,
-            bytes,
-            sizeof(bytes),
-            operation);
+        status = readThresholdBytes(bytes, operation);
     }
     if (status.ok())
     {
@@ -4207,11 +4218,7 @@ MAX31865Status MAX31865::readFaultThresholdsTemperature(
     float candidateHigh = 0.0F;
     if (status.ok())
     {
-        status = readRegistersInternal(
-            max31865_cmd::REG_HIGH_FAULT_MSB,
-            bytes,
-            sizeof(bytes),
-            operation);
+        status = readThresholdBytes(bytes, operation);
     }
     if (status.ok())
     {

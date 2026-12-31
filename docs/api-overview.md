@@ -238,6 +238,7 @@ and avoids that side effect by reading CONFIG and
 threshold registers in separate transactions. It returns the live values with
 `Ok`. If they differ from the desired settings, for example after a chip reset,
 it also enters `Fault`, so no conversion starts with the wrong thresholds.
+The three `readFaultThresholds*()` calls do the same for the thresholds.
 `recover()` restores the desired settings. `registerReadbackTest()` is
 destructive to one threshold byte during the test and restores/verifies the
 desired image before success.

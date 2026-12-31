@@ -96,9 +96,10 @@ publication is explicitly authorized.
 - `begin()` and `recover()` wait 67 ms for a running one-shot that uses the
   50 Hz notch, also if the desired notch is 60 Hz. After 56 ms the conversion
   could still run when the driver reported `Ready`.
-- `readConfiguration()` enters `Fault` if the live settings differ from the
-  desired ones. It still returns the live values with `Ok`. Before, the next
-  conversion could run with reset thresholds.
+- `readConfiguration()` and the three `readFaultThresholds*()` calls enter
+  `Fault` if the live settings differ from the desired ones. They still return
+  the live values with `Ok`. Before, the next conversion could run with reset
+  thresholds.
 - `recover()` can restore the desired settings after a converter reset
   interrupts a one-shot with wired DRDY. It checks the power-on image twice
   so one corrupt CONFIG read cannot abandon a live conversion. It publishes
