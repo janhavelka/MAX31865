@@ -1893,6 +1893,108 @@ bool failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle()
     return true;
 }
 
+MAX31865Status stuckHighDrdy(void *, MAX31865Pin, bool *level)
+{
+    *level = true;
+    return MAX31865Status::Ok();
+}
+
+bool everyFaultStatusReadCountsOnce()
+{
+    // Threshold faults seen by a readiness check only, with and without DRDY.
+    static constexpr uint16_t kCodes[] = {9000U, 500U};
+    static constexpr uint8_t kFaults[] = {0x80U, 0x40U};
+    for (uint8_t mode = 0U; mode < 4U; ++mode)
+    {
+        const bool hasDrdy = (mode & 1U) != 0U;
+        const size_t kind = mode >> 1U;
+        DriverFixture fixture(hasDrdy);
+        if (hasDrdy)
+        {
+            fixture.config.transport.readPin = stuckHighDrdy;
+        }
+        fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.scripted.device().enqueueSample(kCodes[kind]));
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.advanceTimeMs(56U);
+        for (uint32_t reads = 1U; reads <= 2U; ++reads)
+        {
+            bool ready = hasDrdy;
+            CHECK(fixture.driver.dataReady(ready).ok());
+            CHECK_EQ(!hasDrdy, ready);
+            const MAX31865Health health = fixture.driver.health();
+            CHECK(health.hasLastFaultStatus);
+            CHECK_EQ(kFaults[kind], health.lastFaultStatus);
+            CHECK_EQ(reads, health.faultObservationCount);
+            CHECK_EQ(reads, health.thresholdFaultObservationCount);
+            CHECK_EQ(0U, health.referenceFaultObservationCount);
+            CHECK_EQ(0U, health.voltageFaultObservationCount);
+        }
+        MAX31865FaultStatus fault{};
+        CHECK_EQ(MAX31865Error::DeviceFault,
+                 fixture.driver.readFaultStatus(fault, 20U).code);
+        CHECK_EQ(3U, fixture.driver.health().faultObservationCount);
+    }
+
+    // stop() reads a lasting voltage fault before and after the clear. The
+    // second answer has undefined D1:D0 set, which are no fault evidence.
+    static constexpr uint8_t kAnswers[] = {0xFFU, 0x07U};
+    static constexpr uint8_t kDocumented[] = {0xFCU, 0x04U};
+    for (uint8_t mode = 0U; mode < 8U; ++mode)
+    {
+        const bool hasDrdy = (mode & 1U) != 0U;
+        const bool uncertain = (mode & 2U) != 0U;
+        const size_t answer = mode >> 2U;
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+        if (uncertain)
+        {
+            // A new object finds the running one-shot, but did not start it.
+            fixture.driver.end();
+        }
+        fixture.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        fixture.scripted.advanceTimeMs(56U);
+        fixture.scripted.device().setRegisterReadOverride(
+            max31865_cmd::REG_FAULT_STATUS, kAnswers[answer], 2U);
+        const MAX31865Health before = fixture.driver.health();
+        const MAX31865Status status = uncertain
+            ? fixture.begin()
+            : fixture.driver.stop(100U);
+        CHECK_EQ(MAX31865Error::DeviceFault, status.code);
+        CHECK_EQ(kDocumented[answer], status.detail);
+        const MAX31865Health after = fixture.driver.health();
+        CHECK_EQ(kDocumented[answer], after.lastFaultStatus);
+        CHECK_EQ(before.faultObservationCount + 2U,
+                 after.faultObservationCount);
+        CHECK_EQ(before.voltageFaultObservationCount + 2U,
+                 after.voltageFaultObservationCount);
+        CHECK_EQ(before.trackedFailureCount + 1U, after.trackedFailureCount);
+    }
+
+    // The first answer of a readiness check is masked in the detail as well.
+    for (uint8_t mode = 0U; mode < 2U; ++mode)
+    {
+        DriverFixture fixture(mode != 0U);
+        if (mode != 0U)
+        {
+            fixture.config.transport.readPin = stuckHighDrdy;
+        }
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.advanceTimeMs(56U);
+        fixture.scripted.device().setRegisterReadOverride(
+            max31865_cmd::REG_FAULT_STATUS, 0xFFU);
+        bool ready = false;
+        const MAX31865Status status = fixture.driver.dataReady(ready);
+        CHECK_EQ(MAX31865Error::DeviceFault, status.code);
+        CHECK_EQ(0xFC, status.detail);
+    }
+    return true;
+}
+
 bool stopThatCannotRestoreIdleEndsInFault()
 {
     for (uint8_t mode = 0U; mode < 2U; ++mode)
@@ -2196,6 +2298,8 @@ int main()
          uncertainOneShotTransferFailureWithHighDrdyCanRecover},
         {"failed one-shot discard remains recoverable",
          failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle},
+        {"every fault status read counts once",
+         everyFaultStatusReadCountsOnce},
         {"stop that cannot restore idle ends in Fault",
          stopThatCannotRestoreIdleEndsInFault},
         {"elapsed guard and half-range service",

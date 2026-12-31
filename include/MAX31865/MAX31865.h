@@ -546,6 +546,7 @@ private:
         bool trackedSuccess) const;
     bool isTrackedFailure(MAX31865Error error) const;
     void recordFaultObservation(const MAX31865FaultStatus &fault);
+    MAX31865FaultStatus observeFaultStatus(uint8_t raw);
     MAX31865DriverState derivedDriverState() const;
     void enterFault();
     void resetLocalState();

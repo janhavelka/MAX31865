@@ -52,6 +52,7 @@ struct BackendSnapshot
 };
 
 std::vector<Event> gEvents;
+std::vector<uint8_t> gLoadedTx; // All bytes that the last transfer has read.
 uint64_t gTimeUs = 0U;
 uint32_t gDelayElapsedUs = 0U;
 bool gDrdyLevel = true;
@@ -494,6 +495,46 @@ bool transportPublicationAndCallbacksAreExact()
     CHECK_EQ(20250U, transport.nowUs(transport.user));
     CHECK_EQ(EventKind::DelayMs, gEvents[gEvents.size() - 2U].kind);
     CHECK_EQ(EventKind::DelayUs, gEvents.back().kind);
+    return true;
+}
+
+bool wholeWordLoadsStayInsideTheFrame()
+{
+    resetFixture();
+    SPIClass spi;
+    MAX31865ArduinoBackend backend;
+    CHECK(max31865ArduinoBackendBind(
+              backend, spi, SPISettings(1000000U), 1000000U, validPins())
+              .ok());
+    CHECK(max31865ArduinoConfigureControlPins(backend).ok());
+    const MAX31865Transport transport = max31865ArduinoTransport(backend);
+    for (size_t length = 1U; length <= max31865_cmd::MAX_FRAME_BYTES; ++length)
+    {
+        uint8_t tx[12];
+        uint8_t rx[12];
+        std::memset(tx, 0xEE, sizeof(tx));
+        std::memset(rx, 0x11, sizeof(rx));
+        for (size_t index = 0U; index < length; ++index)
+        {
+            tx[index] = static_cast<uint8_t>(0x20U + index);
+        }
+        gEvents.clear();
+        CHECK(transport.transfer(transport.user, tx, rx, length, 10U).ok());
+        CHECK_EQ(1U, gEvents.size());
+        CHECK_EQ(length, gEvents[0].second);
+        CHECK(gLoadedTx.size() >= length);
+        for (size_t index = 0U; index < gLoadedTx.size(); ++index)
+        {
+            CHECK_EQ(index < length ? tx[index] : 0U, gLoadedTx[index]);
+        }
+        for (size_t index = 0U; index < sizeof(rx); ++index)
+        {
+            CHECK_EQ(index < length
+                         ? static_cast<uint8_t>(tx[index] ^ 0xA5U)
+                         : 0x11U,
+                     rx[index]);
+        }
+    }
     return true;
 }
 
@@ -968,6 +1009,8 @@ void fakeArduinoTransfer(
     uint32_t length)
 {
     gEvents.push_back({EventKind::Transfer, 0, length, spi});
+    // Arduino-ESP32 3.3.11 spiTransferBytesNL() loads whole 32-bit words.
+    gLoadedTx.assign(tx, tx + (((length + 3U) / 4U) * 4U));
     if (gUseDeviceModel)
     {
         if (!gDevice.transfer(tx, rx, length).ok())
@@ -992,6 +1035,8 @@ int main()
          configurationIsExplicitAndGlitchSafe},
         {"transport publication and callbacks are exact",
          transportPublicationAndCallbacksAreExact},
+        {"whole-word loads stay inside the frame",
+         wholeWordLoadsStayInsideTheFrame},
         {"yielding sleep covers tick boundaries",
          sleepCoversTheRequestedIntervalAcrossTickBoundaries},
         {"arbiter ordering and status mapping are bounded",

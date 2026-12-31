@@ -42,6 +42,14 @@ publication is explicitly authorized.
 
 ### Fixed
 
+- Every FAULT_STATUS read that shows a fault now counts in the fault
+  observation counters. Readiness checks counted only voltage faults, and
+  `stop()` missed its second read. Without DRDY a faulted conversion can
+  now count twice, in the check and in the sample read.
+- `lastFaultStatus` and the `detail` of `DeviceFault` hold only the documented
+  bits D7:D2, also when the driver resolves a one-shot that it found running.
+- The Arduino adapter no longer lets the framework read up to three bytes
+  behind the transmit frame. The sent bytes were and are the same.
 - A bus that reads only zeros no longer gives `Ready` if all desired settings
   are zero (2- or 4-wire, 60 Hz, bias off, both thresholds 0). `begin()`,
   `recover()` and setting calls then first write AAh to the low threshold

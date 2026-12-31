@@ -2331,6 +2331,17 @@ void MAX31865::recordFaultObservation(
     }
 }
 
+MAX31865FaultStatus MAX31865::observeFaultStatus(uint8_t raw)
+{
+    // Every FAULT_STATUS read ends here, so each read that shows a fault
+    // counts once and only documented bits are kept.
+    const MAX31865FaultStatus observed = decodeFaultStatus(raw);
+    _hasLastFaultStatus = true;
+    _lastFaultStatus = observed.raw;
+    recordFaultObservation(observed);
+    return observed;
+}
+
 MAX31865Status MAX31865::readFaultStatusInternal(
     MAX31865FaultStatus &out,
     MAX31865OperationContext &operation)
@@ -2345,10 +2356,7 @@ MAX31865Status MAX31865::readFaultStatusInternal(
     // Keep the decoded evidence even if timing bookkeeping crosses the
     // deadline. Public callers commit their local result only on success
     // or DeviceFault.
-    out = decodeFaultStatus(raw);
-    _hasLastFaultStatus = true;
-    _lastFaultStatus = out.raw;
-    recordFaultObservation(out);
+    out = observeFaultStatus(raw);
     if (_continuous && !_transport.capabilities.hasDrdy)
     {
         status = updateTimedHalt(out.overUnderVoltage, operation);
@@ -2652,19 +2660,14 @@ MAX31865Status MAX31865::dataReadyInternal(
             {
                 return status;
             }
-            const MAX31865FaultStatus observed =
-                decodeFaultStatus(rawFault);
-            _hasLastFaultStatus = true;
-            _lastFaultStatus = observed.raw;
-            if ((rawFault &
-                 max31865_cmd::FAULT_OVER_UNDER_VOLTAGE) != 0U)
+            const MAX31865FaultStatus observed = observeFaultStatus(rawFault);
+            if (observed.overUnderVoltage)
             {
-                recordFaultObservation(observed);
                 _timedReadinessHalted = true;
                 return MAX31865Status::Error(
                     MAX31865Error::DeviceFault,
                     "voltage fault halted DRDY conversion readiness",
-                    rawFault);
+                    observed.raw);
             }
         }
         return MAX31865Status::Ok();
@@ -2694,13 +2697,7 @@ MAX31865Status MAX31865::dataReadyInternal(
     {
         return status;
     }
-    const MAX31865FaultStatus observed = decodeFaultStatus(rawFault);
-    _hasLastFaultStatus = true;
-    _lastFaultStatus = observed.raw;
-    if (observed.overUnderVoltage)
-    {
-        recordFaultObservation(observed);
-    }
+    const MAX31865FaultStatus observed = observeFaultStatus(rawFault);
     status = updateTimedHalt(observed.overUnderVoltage, operation);
     if (!status.ok())
     {
@@ -2712,7 +2709,7 @@ MAX31865Status MAX31865::dataReadyInternal(
         return MAX31865Status::Error(
             MAX31865Error::DeviceFault,
             "voltage fault halted elapsed-time conversion readiness",
-            rawFault);
+            observed.raw);
     }
     out = _readyLatched;
     return MAX31865Status::Ok();
@@ -2956,14 +2953,10 @@ MAX31865Status MAX31865::stopInternal(
             {
                 return status;
             }
-            const MAX31865FaultStatus observed =
-                decodeFaultStatus(rawFault);
-            _hasLastFaultStatus = true;
-            _lastFaultStatus = observed.raw;
-            if ((rawFault & max31865_cmd::FAULT_OVER_UNDER_VOLTAGE) != 0U)
+            MAX31865FaultStatus observed = observeFaultStatus(rawFault);
+            if (observed.overUnderVoltage)
             {
                 _timedReadinessHalted = true;
-                recordFaultObservation(observed);
                 status = writeRuntimeConfig(
                     true,
                     false,
@@ -2981,15 +2974,13 @@ MAX31865Status MAX31865::stopInternal(
                 {
                     return status;
                 }
-                _hasLastFaultStatus = true;
-                _lastFaultStatus = rawFault;
-                if ((rawFault &
-                     max31865_cmd::FAULT_OVER_UNDER_VOLTAGE) != 0U)
+                observed = observeFaultStatus(rawFault);
+                if (observed.overUnderVoltage)
                 {
                     return MAX31865Status::Error(
                         MAX31865Error::DeviceFault,
                         "voltage fault still halts the uncertain one-shot",
-                        rawFault);
+                        observed.raw);
                 }
                 scheduleFirstResult();
                 if (deadlineExpired(operation))
@@ -3053,15 +3044,13 @@ MAX31865Status MAX31865::stopInternal(
             {
                 return status;
             }
-            const MAX31865FaultStatus fault = decodeFaultStatus(rawFault);
-            _hasLastFaultStatus = true;
-            _lastFaultStatus = fault.raw;
+            const MAX31865FaultStatus fault = observeFaultStatus(rawFault);
             if (fault.overUnderVoltage)
             {
                 return MAX31865Status::Error(
                     MAX31865Error::DeviceFault,
                     "voltage fault still halts the armed one-shot",
-                    rawFault);
+                    fault.raw);
             }
             scheduleFirstResult();
             if (deadlineExpired(operation))

@@ -171,7 +171,12 @@ struct MAX31865Health
     uint32_t gpioFailureCount; ///< Saturating DRDY GPIO callback failures.
     uint32_t drdyTimeoutCount; ///< Saturating conversion readiness timeouts.
     uint32_t operationTimeoutCount; ///< Saturating other deadline expirations.
-    uint32_t faultObservationCount; ///< Saturating count including repeated reads of a latched fault.
+    /**
+     * Saturating count of FAULT_STATUS reads that show a fault, also a repeated
+     * one. Readiness checks and stop() count too, so without DRDY one faulted
+     * conversion can count twice: in the check and in the sample read.
+     */
+    uint32_t faultObservationCount;
     uint32_t thresholdFaultObservationCount; ///< High/low threshold observations.
     uint32_t referenceFaultObservationCount; ///< REFIN-/RTDIN- observations.
     uint32_t voltageFaultObservationCount; ///< Over/undervoltage observations.

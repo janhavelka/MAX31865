@@ -6,6 +6,8 @@
 #include "MAX31865/ArduinoBackend.h"
 #include "MAX31865/CommandTable.h"
 
+#include <string.h>
+
 #if defined(ARDUINO)
 
 namespace
@@ -195,9 +197,18 @@ MAX31865Status transfer(
             "invalid Arduino SPI transfer");
     }
 
+    // Arduino-ESP32 loads whole 32-bit words and would read up to three bytes
+    // behind the caller's frame. The number of sent bytes stays the same.
+    uint32_t txWords[(max31865_cmd::MAX_FRAME_BYTES + sizeof(uint32_t) - 1U) /
+                     sizeof(uint32_t)]{};
+    memcpy(txWords, tx, length);
+
     // Arduino SPI exposes neither a wire-error result nor cancellation. The
     // fixed frame bound and application-selected clock bound normal wire time.
-    backend->spi->transferBytes(tx, rx, static_cast<uint32_t>(length));
+    backend->spi->transferBytes(
+        reinterpret_cast<const uint8_t *>(txWords),
+        rx,
+        static_cast<uint32_t>(length));
     return MAX31865Status::Ok();
 }
 
