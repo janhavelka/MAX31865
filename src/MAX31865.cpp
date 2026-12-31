@@ -2709,6 +2709,9 @@ MAX31865Status MAX31865::dataReadyInternal(
     if (_transport.capabilities.hasDrdy)
     {
         bool level = true;
+        // Read before the pin. After a pause between them, a result that came
+        // in the pause must not look overdue.
+        const uint32_t readinessNowMs = _transport.nowMs(_transport.user);
         MAX31865Status status = deadlineExpired(operation)
             ? timeoutStatus(MAX31865Error::OperationTimeout, operation)
             : normalizeGpioStatus(
@@ -2727,16 +2730,6 @@ MAX31865Status MAX31865::dataReadyInternal(
             return status;
         }
         out = !level;
-        uint32_t readinessNowMs = 0U;
-        if (!out)
-        {
-            readinessNowMs = _transport.nowMs(_transport.user);
-            if (deadlineExpired(operation))
-            {
-                return timeoutStatus(
-                    MAX31865Error::OperationTimeout, operation);
-            }
-        }
         if (out)
         {
             _resultMissing = false;
@@ -3373,11 +3366,13 @@ void MAX31865::commitSample(
 MAX31865Status MAX31865::readSampleInternal(
     MAX31865Sample &out,
     const MAX31865ReadOptions *options,
+    bool fresh,
     MAX31865OperationContext &operation)
 {
     // Fresh paths have already proved readiness. readSample() checks
     // the immediate-read precondition before starting its deadline.
-    const auto consumeConversion = [this, &operation]() -> MAX31865Status
+    const auto consumeConversion =
+        [this, fresh, &operation]() -> MAX31865Status
     {
         if (_continuous)
         {
@@ -3393,9 +3388,10 @@ MAX31865Status MAX31865::readSampleInternal(
                     now + guardedWaitMs(continuousConversionTimeMs());
                 _readGuardActive = true;
             }
-            else
+            else if (fresh || timeReached(now, _nextReadyMs))
             {
-                _timedReadinessHalted = false;
+                // An earlier immediate read proves no result, and the first
+                // conversion can still run. The limit then stays.
                 _nextReadyMs =
                     now + guardedWaitMs(continuousConversionTimeMs());
             }
@@ -3507,6 +3503,7 @@ MAX31865Status MAX31865::readSampleInternal(
             (void)consumeConversion();
             return status;
         }
+        _resultMissing = false;
         candidate.faultStatus = fault;
         candidate.flags = static_cast<uint8_t>(
             candidate.flags | MAX31865_SAMPLE_FLAG_FAULT_STATUS);
@@ -3542,6 +3539,8 @@ MAX31865Status MAX31865::readSampleInternal(
     }
     if (status.ok())
     {
+        // The chip did not restart, so this is a result, however old.
+        _resultMissing = false;
         status = codeToResistance(candidate.rawCode, candidate.resistanceOhms);
     }
     if (status.ok())
@@ -3624,7 +3623,7 @@ MAX31865Status MAX31865::poll(
     }
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation);
+        status = readSampleInternal(candidate, options, true, operation);
     }
     if (wasOneShot && !_oneShotArmed)
     {
@@ -3675,7 +3674,7 @@ MAX31865Status MAX31865::readSample(
     MAX31865Sample candidate{};
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation);
+        status = readSampleInternal(candidate, options, false, operation);
     }
     if ((status.ok() || status.code == MAX31865Error::DeviceFault) &&
         (candidate.flags & MAX31865_SAMPLE_FLAG_FRAME_VALID) != 0U)
@@ -3717,7 +3716,7 @@ MAX31865Status MAX31865::readSingle(
     }
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation);
+        status = readSampleInternal(candidate, options, true, operation);
     }
     if (wasOneShot && !_oneShotArmed)
     {
@@ -3764,7 +3763,7 @@ MAX31865Status MAX31865::readOneShot(
     }
     if (status.ok())
     {
-        status = readSampleInternal(candidate, options, operation);
+        status = readSampleInternal(candidate, options, true, operation);
     }
 
     // A plain readiness timeout deliberately leaves the one-shot armed so the

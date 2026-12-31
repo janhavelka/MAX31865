@@ -267,7 +267,8 @@ public:
      * @note If DRDY stays high without D2, the wait ends with DrdyTimeout after
      * two of the longest conversions plus one clock step. At 60/50 Hz that is
      * 111/133 ms after the start of a one-shot, 74/88 ms after
-     * startContinuous() and 37/43 ms after the last read result. This also
+     * startContinuous() and 37/43 ms after the last read result. A readSample()
+     * that comes too early for a new result does not move this limit. It also
      * ends poll(), readSingle() and readOneShot(). The state stays Converting
      * until stop() or recover(). A result that still comes is read.
      */
@@ -644,6 +645,7 @@ private:
     MAX31865Status readSampleInternal(
         MAX31865Sample &out,
         const MAX31865ReadOptions *options,
+        bool fresh,
         MAX31865OperationContext &operation);
     bool conversionArmed() const;
     void disarmConversion();
