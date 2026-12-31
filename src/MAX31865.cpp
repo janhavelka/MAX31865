@@ -1305,6 +1305,30 @@ void MAX31865::enterFault()
     _configurationKnown = false;
 }
 
+bool MAX31865::matchesDesiredImage(
+    uint8_t config,
+    const uint8_t thresholds[4]) const
+{
+    uint8_t expectedThresholds[4]{};
+    (void)max31865EncodeThreshold(
+        _desiredConfig.thresholds.highCode, &expectedThresholds[0]);
+    (void)max31865EncodeThreshold(
+        _desiredConfig.thresholds.lowCode, &expectedThresholds[2]);
+    const uint8_t expectedConfig = persistentConfigByte(
+        _desiredConfig, _desiredConfig.biasEnabled, false);
+    bool matches = persistentByteMatches(
+        max31865_cmd::REG_CONFIG, config, expectedConfig);
+    for (size_t index = 0U; index < sizeof(expectedThresholds); ++index)
+    {
+        matches = matches && persistentByteMatches(
+            static_cast<uint8_t>(
+                max31865_cmd::REG_HIGH_FAULT_MSB + index),
+            thresholds[index],
+            expectedThresholds[index]);
+    }
+    return matches;
+}
+
 MAX31865Status MAX31865::verifyDesiredImage(
     MAX31865OperationContext &operation)
 {
@@ -1770,6 +1794,7 @@ void MAX31865::disarmConversion()
     _oneShotArmed = false;
     _oneShotCommitPending = false;
     _oneShotCommitUncertain = false;
+    _inheritedOneShot50Hz = false;
     _readyLatched = false;
     _timedReadinessHalted = false;
     _readGuardActive = false;
@@ -1782,8 +1807,11 @@ void MAX31865::scheduleFirstResult()
     _readyLatched = false;
     _timedReadinessHalted = false;
     _readGuardActive = false;
+    const uint32_t conversionMs = _inheritedOneShot50Hz
+        ? max31865_cmd::SINGLE_CONVERSION_50HZ_MS
+        : singleConversionTimeMs();
     _nextReadyMs = _transport.nowMs(_transport.user) +
-        singleConversionTimeMs() + kDeadlineClockQuantizationGuardMs;
+        conversionMs + kDeadlineClockQuantizationGuardMs;
 }
 
 void MAX31865::updateTimedReadiness(uint32_t nowMs)
@@ -1913,24 +1941,7 @@ MAX31865Status MAX31865::probe(
         return status;
     }
 
-    uint8_t expectedThresholds[4]{};
-    (void)max31865EncodeThreshold(
-        _desiredConfig.thresholds.highCode, &expectedThresholds[0]);
-    (void)max31865EncodeThreshold(
-        _desiredConfig.thresholds.lowCode, &expectedThresholds[2]);
-    const uint8_t expectedConfig = persistentConfigByte(
-        _desiredConfig, _desiredConfig.biasEnabled, false);
-    bool matches = persistentByteMatches(
-        max31865_cmd::REG_CONFIG, config, expectedConfig);
-    for (size_t index = 0U; index < sizeof(thresholds); ++index)
-    {
-        matches = matches && persistentByteMatches(
-            static_cast<uint8_t>(
-                max31865_cmd::REG_HIGH_FAULT_MSB + index),
-            thresholds[index],
-            expectedThresholds[index]);
-    }
-
+    const bool matches = matchesDesiredImage(config, thresholds);
     const MAX31865DeviceInfo candidate{
         config,
         joinedRegister(&thresholds[0]),
@@ -1975,6 +1986,7 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
     const bool baselineOneShotArmed = _oneShotArmed;
     const bool baselineOneShotCommitPending = _oneShotCommitPending;
     const bool baselineOneShotCommitUncertain = _oneShotCommitUncertain;
+    const bool baselineInheritedOneShot50Hz = _inheritedOneShot50Hz;
     const bool baselineReadyLatched = _readyLatched;
     const bool baselineTimedReadinessHalted = _timedReadinessHalted;
     const bool baselineReadGuardActive = _readGuardActive;
@@ -2055,6 +2067,7 @@ MAX31865Status MAX31865::recover(uint32_t timeoutMs)
             _oneShotArmed = baselineOneShotArmed;
             _oneShotCommitPending = baselineOneShotCommitPending;
             _oneShotCommitUncertain = baselineOneShotCommitUncertain;
+            _inheritedOneShot50Hz = baselineInheritedOneShot50Hz;
             _readyLatched = baselineReadyLatched;
             _timedReadinessHalted = baselineTimedReadinessHalted;
             _readGuardActive = baselineReadGuardActive;
@@ -2178,6 +2191,12 @@ MAX31865Status MAX31865::readConfiguration(
     if (!candidate.highThresholdTemperatureValid)
     {
         candidate.highThresholdC = NAN;
+    }
+    if (!matchesDesiredImage(config, thresholds))
+    {
+        // The chip no longer holds the verified settings, for example after
+        // its own reset. A start now would run with the wrong thresholds.
+        enterFault();
     }
     out = candidate;
     return finishOperation(
@@ -2372,6 +2391,10 @@ MAX31865Status MAX31865::resolveFaultCycleInternal(
         _oneShotArmed = true;
         _oneShotCommitPending = false;
         _oneShotCommitUncertain = true;
+        // The conversion was started with the notch in the chip. The desired
+        // one can be faster and would end the wait too early.
+        _inheritedOneShot50Hz =
+            (config & max31865_cmd::CONFIG_FILTER_50HZ) != 0U;
         scheduleFirstResult();
         status = stopInternal(operation);
         if (!status.ok())
@@ -2814,6 +2837,7 @@ MAX31865Status MAX31865::triggerSingleInternal(
 MAX31865Status MAX31865::stopInternal(
     MAX31865OperationContext &operation)
 {
+    const bool discardsOneShot = _oneShotArmed;
     if (_oneShotArmed &&
         (_oneShotCommitPending || _chipSelectUncertain))
     {
@@ -3055,6 +3079,12 @@ MAX31865Status MAX31865::stopInternal(
         _desiredConfig.biasEnabled, false, 0U, operation);
     if (!status.ok())
     {
+        if (discardsOneShot)
+        {
+            // The result is gone and VBIAS can still be on, so neither
+            // Converting nor a later Ready would be true.
+            enterFault();
+        }
         return status;
     }
     disarmConversion();

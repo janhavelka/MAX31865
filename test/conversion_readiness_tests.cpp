@@ -1893,6 +1893,75 @@ bool failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle()
     return true;
 }
 
+bool stopThatCannotRestoreIdleEndsInFault()
+{
+    for (uint8_t mode = 0U; mode < 2U; ++mode)
+    {
+        const bool hasDrdy = mode == 0U;
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.scripted.device().enqueueSample(8192U));
+        CHECK(fixture.driver.triggerSingleConversion(100U).ok());
+        fixture.scripted.advanceTimeMs(56U);
+
+        if (!hasDrdy)
+        {
+            // Before the discard, a refused bus changes nothing.
+            fixture.scripted.resetLog();
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::LockBus, 1U, MAX31865Error::BusLockTimeout)));
+            CHECK_EQ(MAX31865Error::BusLockTimeout,
+                     fixture.driver.stop(20U).code);
+            CHECK_EQ(MAX31865State::Converting, fixture.driver.state());
+            CHECK(fixture.driver.health().configurationKnown);
+        }
+
+        // Locks: fault status (only without DRDY), RTD discard, idle CONFIG.
+        fixture.scripted.resetLog();
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::LockBus,
+            hasDrdy ? 2U : 3U,
+            MAX31865Error::BusLockTimeout)));
+        CHECK_EQ(MAX31865Error::BusLockTimeout,
+                 fixture.driver.stop(20U).code);
+        CHECK(!fixture.scripted.device().dataReady());
+        CHECK((fixture.scripted.device().registerValue(
+                   max31865_cmd::REG_CONFIG) &
+               max31865_cmd::CONFIG_BIAS) != 0U);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+        CHECK(!fixture.driver.health().configurationKnown);
+
+        // An immediate read must not turn this into Ready with VBIAS on.
+        MAX31865Sample output{};
+        memset(&output, 0xA5, sizeof(output));
+        const MAX31865Sample before = output;
+        CHECK_EQ(MAX31865Error::ConfigurationUnknown,
+                 fixture.driver.readSample(output).code);
+        CHECK(memcmp(&output, &before, sizeof(output)) == 0);
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+
+        CHECK(fixture.driver.recover(100U).ok());
+        CHECK_EQ(0U, fixture.scripted.device().registerValue(
+                         max31865_cmd::REG_CONFIG));
+        MAX31865DeviceInfo info{};
+        CHECK(fixture.driver.probe(info).ok());
+    }
+
+    // A continuous stop that sent nothing discards nothing either.
+    DriverFixture continuous;
+    CHECK(continuous.begin().ok());
+    CHECK(continuous.driver.startContinuous(100U).ok());
+    continuous.scripted.resetLog();
+    CHECK(continuous.scripted.addFailure(makeFailure(
+        EventKind::LockBus, 1U, MAX31865Error::BusLockTimeout)));
+    CHECK_EQ(MAX31865Error::BusLockTimeout,
+             continuous.driver.stop(20U).code);
+    CHECK_EQ(MAX31865State::Converting, continuous.driver.state());
+    CHECK(continuous.driver.stop(20U).ok());
+    CHECK_EQ(MAX31865State::Ready, continuous.driver.state());
+    return true;
+}
+
 bool elapsedReadinessGuardAndHalfRangeServiceAreExplicit()
 {
     {
@@ -2127,6 +2196,8 @@ int main()
          uncertainOneShotTransferFailureWithHighDrdyCanRecover},
         {"failed one-shot discard remains recoverable",
          failedOneShotDiscardClearsFreshnessAndRecoveryRestoresIdle},
+        {"stop that cannot restore idle ends in Fault",
+         stopThatCannotRestoreIdleEndsInFault},
         {"elapsed guard and half-range service",
          elapsedReadinessGuardAndHalfRangeServiceAreExplicit},
         {"elapsed readiness SPI proof restores health",

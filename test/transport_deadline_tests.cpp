@@ -2152,6 +2152,161 @@ bool recoverNeverRestoresFreshnessAfterDiscardedOneShot()
     return true;
 }
 
+bool inheritedOneShotWaitUsesTheObservedNotch()
+{
+    // A1h is VBIAS on, one-shot running, 50 Hz notch: 66 ms (Rev 3 p.4).
+    static constexpr uint8_t kRunning50Hz = 0xA1U;
+    static constexpr uint8_t kRunning60Hz = 0xA0U;
+    for (uint8_t mode = 0U; mode < 4U; ++mode)
+    {
+        const bool hasDrdy = (mode & 1U) != 0U;
+        const bool throughRecover = (mode & 2U) != 0U;
+        const auto resolve = [throughRecover](
+                                 DriverFixture &fixture, uint32_t timeoutMs) {
+            fixture.config.defaultOperationTimeoutMs = timeoutMs;
+            return throughRecover
+                ? fixture.driver.recover(timeoutMs)
+                : fixture.begin();
+        };
+
+        // 60 ms are enough for the desired 60 Hz notch only.
+        DriverFixture tooShort(hasDrdy);
+        CHECK(!throughRecover || tooShort.begin().ok());
+        CHECK(writeRawConfig(tooShort.scripted, kRunning50Hz));
+        CHECK_EQ(MAX31865Error::OperationTimeout,
+                 resolve(tooShort, 60U).code);
+        CHECK_EQ(MAX31865State::Fault, tooShort.driver.state());
+        CHECK(tooShort.driver.recover(200U).ok());
+        CHECK(!tooShort.scripted.device().conversionRunning());
+
+        DriverFixture enough(hasDrdy);
+        CHECK(!throughRecover || enough.begin().ok());
+        CHECK(writeRawConfig(enough.scripted, kRunning50Hz));
+        CHECK(resolve(enough, 200U).ok());
+        CHECK_EQ(MAX31865State::Ready, enough.driver.state());
+        CHECK(!enough.scripted.device().conversionRunning());
+
+        // The same notch keeps its own, shorter wait.
+        DriverFixture same(hasDrdy);
+        CHECK(!throughRecover || same.begin().ok());
+        CHECK(writeRawConfig(same.scripted, kRunning60Hz));
+        CHECK(resolve(same, 60U).ok());
+        CHECK(!same.scripted.device().conversionRunning());
+
+        // The wait after an ended voltage fault belongs to the same command.
+        DriverFixture halted(hasDrdy);
+        CHECK(!throughRecover || halted.begin().ok());
+        CHECK(writeRawConfig(halted.scripted, kRunning50Hz));
+        halted.scripted.device().setFaultInputs(
+            max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+        halted.scripted.device().setFaultInputs(0U);
+        const uint64_t startedUs = halted.scripted.timeUs();
+        CHECK(resolve(halted, 250U).ok());
+        CHECK(halted.scripted.timeUs() - startedUs >= 2U * 66000U);
+    }
+
+    // A failed recover() that changed nothing keeps the longer wait.
+    DriverFixture kept(false);
+    CHECK(writeRawConfig(kept.scripted, kRunning50Hz));
+    kept.scripted.device().setFaultInputs(
+        max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    CHECK_EQ(MAX31865Error::DeviceFault, kept.begin().code);
+    kept.scripted.device().setFaultInputs(0U);
+    kept.scripted.resetLog();
+    // Locks: 1 chip select, 2 fault status, 3 fault clear, 4 fault recheck,
+    // 5 fault status after the next full wait, 6 idle CONFIG.
+    CHECK(kept.scripted.addFailure(makeFailure(
+        EventKind::LockBus, 2U, MAX31865Error::BusLockTimeout)));
+    CHECK_EQ(MAX31865Error::BusLockTimeout,
+             kept.driver.recover(250U).code);
+    const uint64_t startedUs = kept.scripted.timeUs();
+    CHECK(kept.driver.recover(250U).ok());
+    CHECK(kept.scripted.timeUs() - startedUs >= 66000U);
+    CHECK(!kept.scripted.device().conversionRunning());
+
+    // The same when only the last write of recover() was missing.
+    DriverFixture unwritten(false);
+    unwritten.config.defaultOperationTimeoutMs = 60U;
+    CHECK(writeRawConfig(unwritten.scripted, kRunning50Hz));
+    CHECK_EQ(MAX31865Error::OperationTimeout, unwritten.begin().code);
+    unwritten.scripted.advanceTimeMs(20U);
+    unwritten.scripted.resetLog();
+    // Locks: 1 chip select, 2 fault status, 3 idle CONFIG.
+    CHECK(unwritten.scripted.addFailure(makeFailure(
+        EventKind::LockBus, 3U, MAX31865Error::BusLockTimeout)));
+    CHECK_EQ(MAX31865Error::BusLockTimeout,
+             unwritten.driver.recover(250U).code);
+    unwritten.scripted.device().setFaultInputs(
+        max31865_cmd::FAULT_OVER_UNDER_VOLTAGE);
+    unwritten.scripted.device().setFaultInputs(0U);
+    const uint64_t haltedUs = unwritten.scripted.timeUs();
+    CHECK(unwritten.driver.recover(250U).ok());
+    CHECK(unwritten.scripted.timeUs() - haltedUs >= 66000U);
+    return true;
+}
+
+bool settingsReadThatFindsOtherValuesEndsTrust()
+{
+    DriverFixture fixture;
+    fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+    CHECK(fixture.begin().ok());
+    CHECK(fixture.driver.setBias(true, 100U).ok());
+
+    // A matching image changes nothing. Threshold LSB D0 is undefined.
+    MAX31865Settings settings{};
+    fixture.scripted.device().setRegisterReadOverride(
+        max31865_cmd::REG_LOW_FAULT_LSB, 0xD1U);
+    CHECK(fixture.driver.readConfiguration(settings, 100U).ok());
+    CHECK_EQ(1000U, settings.deviceConfig.thresholds.lowCode);
+    CHECK_EQ(MAX31865State::Ready, fixture.driver.state());
+    CHECK(fixture.driver.health().configurationKnown);
+    CHECK(fixture.driver.setBias(false, 100U).ok());
+
+    // The chip restarts alone. CONFIG still matches, the thresholds do not.
+    fixture.scripted.device().powerOnReset();
+    const MAX31865Health before = fixture.driver.health();
+    CHECK(fixture.driver.readConfiguration(settings, 100U).ok());
+    CHECK_EQ(0U, settings.deviceConfig.thresholds.lowCode);
+    CHECK_EQ(32767U, settings.deviceConfig.thresholds.highCode);
+    const MAX31865Health after = fixture.driver.health();
+    CHECK_EQ(before.trackedSuccessCount + 1U, after.trackedSuccessCount);
+    CHECK(after.lastOperation.ok());
+    CHECK_EQ(MAX31865State::Fault, after.state);
+    CHECK(!after.configurationKnown);
+    CHECK_EQ(MAX31865Error::InvalidState,
+             fixture.driver.triggerSingleConversion(100U).code);
+    CHECK_EQ(MAX31865Error::InvalidState,
+             fixture.driver.startContinuous(100U).code);
+
+    CHECK(fixture.driver.recover(200U).ok());
+    CHECK(fixture.scripted.device().enqueueSample(9000U));
+    MAX31865Sample sample{};
+    CHECK_EQ(MAX31865Error::DeviceFault,
+             fixture.driver.readOneShot(sample, 200U).code);
+    CHECK_EQ(max31865_cmd::FAULT_HIGH_THRESHOLD, sample.faultStatus.raw);
+
+    // One bit of any threshold byte is enough.
+    for (uint8_t address = max31865_cmd::REG_HIGH_FAULT_MSB;
+         address <= max31865_cmd::REG_LOW_FAULT_LSB; ++address)
+    {
+        CHECK(fixture.driver.recover(200U).ok());
+        fixture.scripted.device().setRegisterReadOverride(
+            address,
+            static_cast<uint8_t>(
+                fixture.scripted.device().registerValue(address) ^ 0x02U));
+        CHECK(fixture.driver.readConfiguration(settings, 100U).ok());
+        CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    }
+    CHECK(fixture.driver.recover(200U).ok());
+
+    // One other CONFIG bit is enough as well.
+    CHECK(writeRawConfig(fixture.scripted, max31865_cmd::CONFIG_FILTER_50HZ));
+    CHECK(fixture.driver.readConfiguration(settings, 100U).ok());
+    CHECK_EQ(MAX31865Filter::Hz50, settings.deviceConfig.filter);
+    CHECK_EQ(MAX31865State::Fault, fixture.driver.state());
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -2248,6 +2403,10 @@ int main()
         {"begin/recover resolve transient command state",
          beginAndRecoverResolvePreexistingTransientCommands},
         {"recover never restores discarded one-shot freshness",
-         recoverNeverRestoresFreshnessAfterDiscardedOneShot}};
+         recoverNeverRestoresFreshnessAfterDiscardedOneShot},
+        {"inherited one-shot waits for the observed notch",
+         inheritedOneShotWaitUsesTheObservedNotch},
+        {"settings read that finds other values ends trust",
+         settingsReadThatFindsOtherValuesEndsTrust}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

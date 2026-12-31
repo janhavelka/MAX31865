@@ -121,6 +121,14 @@ public:
     MAX31865Status applyConfiguration(
         const MAX31865DeviceConfig &config,
         uint32_t timeoutMs);
+    /**
+     * @brief Read and decode the live CONFIG and threshold registers.
+     * @param[out] out Live values, committed only when the read succeeds.
+     * @param timeoutMs Nonzero whole-operation deadline.
+     * @note Success says that the read worked. If the values differ from the
+     * desired settings (D0 of each threshold LSB is ignored), for example after
+     * a chip reset, the state becomes Fault and recover() restores them.
+     */
     MAX31865Status readConfiguration(
         MAX31865Settings &out,
         uint32_t timeoutMs);
@@ -160,6 +168,8 @@ public:
      * write. A protected-input voltage fault can halt the ADC beyond the normal
      * 55/66 ms maximum; DeviceFault/timeout then preserves the quarantine for a
      * later stop() or recover() call.
+     * @note If the result was discarded but the idle CONFIG write failed, the
+     * state is Fault: VBIAS can still be on and only recover() continues.
      */
     MAX31865Status stop(uint32_t timeoutMs);
     /** @} */
@@ -461,6 +471,9 @@ private:
         uint8_t &config,
         uint8_t thresholds[4],
         MAX31865OperationContext &operation);
+    bool matchesDesiredImage(
+        uint8_t config,
+        const uint8_t thresholds[4]) const;
     MAX31865Status verifyDesiredImage(MAX31865OperationContext &operation);
     MAX31865Status applyConfigurationInternal(
         const MAX31865DeviceConfig &config,
@@ -537,6 +550,7 @@ private:
     bool _oneShotArmed;
     bool _oneShotCommitPending;
     bool _oneShotCommitUncertain;
+    bool _inheritedOneShot50Hz; // Found running with the slower notch.
     bool _readyLatched; // A nominal result is pending, possibly still guarded.
     bool _timedReadinessHalted;
     bool _readGuardActive;
