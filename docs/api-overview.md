@@ -81,7 +81,11 @@ struct MAX31865Status {
 Validation failures, `NoData`, and an ordinary high DRDY observation do not
 count as transport failures. One public operation records at most one tracked
 success or failure. A successful SPI check of FAULT_STATUS can clear a failure
-streak even when `poll()` returns `NoData`. The zero-I/O `health()` snapshot
+streak even when `poll()` returns `NoData`. `BusLockTimeout` and
+`BusLockFailed` neither count nor clear the streak, because nothing reached
+the chip. `DeviceFault` clears it, because the transfers were good. Failed
+transfers, timeouts and `RegisterVerifyFailed` count, because a missing SPI
+chip shows as a wrong read-back. The zero-I/O `health()` snapshot
 includes lifecycle, passive health (`UNINIT`, `READY`, `DEGRADED`, `OFFLINE`),
 `configurationKnown`, saturating counters, last status, faults and timestamps
 with validity flags.

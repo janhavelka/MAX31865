@@ -58,6 +58,11 @@ publication is explicitly authorized.
   explain the examples' 1000 µs filter RC, the driver's 100 µs automatic
   fault-cycle cutoff and how to stop acquisition before unbinding.
 
+- Bus lock errors no longer count towards `OFFLINE`, because nothing reached
+  the chip. `DeviceFault` now clears the failures in a row instead of adding
+  one, because its transfers were good. `trackedSuccessCount` and `lastOkMs`
+  include such calls.
+
 ### Fixed
 
 - With wired DRDY, `poll()` and `dataReady()` returned no error for as long as

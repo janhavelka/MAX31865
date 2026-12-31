@@ -247,7 +247,7 @@ bool latchedFaultReadAndClearAreExplicit()
     CHECK(observed.rtdinLow);
     CHECK(observed.overUnderVoltage);
     CHECK_EQ(1U, fixture.driver.health().faultObservationCount);
-    CHECK_EQ(MAX31865DriverState::DEGRADED,
+    CHECK_EQ(MAX31865DriverState::READY,
              fixture.driver.health().driverState);
 
     CHECK(fixture.driver.clearFaults(20U).ok());

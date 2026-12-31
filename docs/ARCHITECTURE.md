@@ -171,13 +171,14 @@ image on `ProbeMismatch`. A faulted sample can carry raw frame and decoded
 fault fields on `DeviceFault` with the data-valid flag clear.
 
 Each tracked operation updates `lastOperationStatus()` and records a single
-success or failure. Lifecycle, argument, and timeout validation occurs
-before the protocol operation is created; a rejected precondition invokes no
-transport callback and ordinary `NoData` likewise does not count as a transport
-failure. `lastOkMs` and `lastErrorMs` use the one operation-start timestamp
-captured before the first protocol callback, not a second completion-time clock
-read. Health counters and timestamps are saturating or explicitly
-validity-qualified. `health()`, `state()`, and `end()` invoke no callbacks.
+success or failure. The failure streak is about the connection to the chip: a
+bus lock error does not touch it and `DeviceFault` clears it. Lifecycle,
+argument, and timeout validation occurs before the protocol operation is
+created; a rejected precondition invokes no transport callback and ordinary
+`NoData` likewise does not count as a transport failure. `lastOkMs` and
+`lastErrorMs` use the one operation-start timestamp captured before the first
+protocol callback, not a second completion-time clock read. Health counters
+and timestamps are saturating or explicitly validity-qualified. `health()`, `state()`, and `end()` invoke no callbacks.
 
 ## Firmware boundary
 

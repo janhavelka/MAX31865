@@ -74,7 +74,27 @@ enum class MAX31865State : uint8_t
     Fault ///< Hardware selection or observed configuration is uncertain.
 };
 
-/** @brief Passive driver health derived from binding, lifecycle, and failures. */
+/**
+ * @brief Passive driver health derived from binding, lifecycle, and failures.
+ *
+ * A label only, no call is refused because of it. Outside `Fault` it shows how
+ * many calls in a row failed to reach the chip or to get a sound answer:
+ * SpiTransferFailed, ChipSelectFailed, GpioFailed, OperationTimeout,
+ * DrdyTimeout, RegisterVerifyFailed and RestoreFailed. On SPI a missing chip
+ * shows as a wrong read-back, not as a failed transfer.
+ *
+ * - BusLockTimeout and BusLockFailed neither count nor clear the row, because
+ *   nothing reached the chip. busLockTimeoutCount and busLockFailureCount
+ *   count them.
+ * - DeviceFault clears the row like a success. The transfers were good and the
+ *   sensor has a fault, see lastFaultStatus and faultObservationCount.
+ * - Refused calls, NoData and probe() do not count. ProbeMismatch ends in
+ *   `Fault`, which is OFFLINE at once.
+ *
+ * MISO that stays high reads as a fault with all bits set, so it can give
+ * DeviceFault (detail FCh) and not OFFLINE until a call compares the settings,
+ * for example probe() or readConfiguration().
+ */
 enum class MAX31865DriverState : uint8_t
 {
     UNINIT = 0, ///< Lifecycle is Uninitialized.
@@ -161,8 +181,8 @@ struct MAX31865Health
     uint8_t offlineThreshold; ///< Nonzero failure-streak threshold.
     uint8_t consecutiveFailures; ///< Saturating tracked-failure streak.
 
-    uint32_t trackedSuccessCount; ///< Saturating lifetime public successes.
-    uint32_t trackedFailureCount; ///< Saturating lifetime public failures.
+    uint32_t trackedSuccessCount; ///< Saturating calls that cleared the streak.
+    uint32_t trackedFailureCount; ///< Saturating calls that extended the streak.
     uint32_t sampleFrameAttemptCount; ///< Saturating RTD-frame attempts.
     uint32_t sampleFrameSuccessCount; ///< Saturating fault-free valid frames.
     uint32_t sampleFrameFailureCount; ///< Saturating failed/faulted frames.
@@ -189,8 +209,8 @@ struct MAX31865Health
     bool hasLastOkMs; ///< Validity for lastOkMs; timestamp zero is valid.
     bool hasLastErrorMs; ///< Validity for lastErrorMs; timestamp zero is valid.
     bool hasLastSampleTimestamp; ///< Validity for lastSampleTimestampUs.
-    uint32_t lastOkMs; ///< Start time of the last tracked successful operation.
-    uint32_t lastErrorMs; ///< Start time of the last tracked failed operation.
+    uint32_t lastOkMs; ///< Start time of the last call in trackedSuccessCount.
+    uint32_t lastErrorMs; ///< Start time of the last call in trackedFailureCount.
     uint32_t lastSampleTimestampUs; ///< Last committed DATA_VALID read time in us.
 };
 

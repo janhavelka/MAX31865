@@ -2035,7 +2035,8 @@ bool everyFaultStatusReadCountsOnce()
                  after.faultObservationCount);
         CHECK_EQ(before.voltageFaultObservationCount + 2U,
                  after.voltageFaultObservationCount);
-        CHECK_EQ(before.trackedFailureCount + 1U, after.trackedFailureCount);
+        CHECK_EQ(before.trackedFailureCount, after.trackedFailureCount);
+        CHECK_EQ(before.trackedSuccessCount + 1U, after.trackedSuccessCount);
     }
 
     // The first answer of a readiness check is masked in the detail as well.

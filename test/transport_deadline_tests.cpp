@@ -259,13 +259,13 @@ bool healthTimestampsUseTheCapturedOperationStart()
     fixture.scripted.resetLog();
     fixture.scripted.setTimeUs(200000ULL);
     CHECK(fixture.scripted.addFailure(makeFailure(
-        EventKind::LockBus,
+        EventKind::Transfer,
         1U,
-        MAX31865Error::BusLockTimeout,
+        MAX31865Error::SpiTransferFailed,
         FailureEffect::NotApplied,
         5000U)));
     CHECK_EQ(
-        MAX31865Error::BusLockTimeout,
+        MAX31865Error::SpiTransferFailed,
         fixture.driver.readRegister(
             max31865_cmd::REG_CONFIG,
             value,
@@ -1044,7 +1044,7 @@ bool timedLockFailuresStayTheResultAndCountTheTimeout()
         CHECK_EQ(failure == MAX31865Error::BusLockFailed ? 1U : 0U,
                  health.busLockFailureCount);
         CHECK_EQ(1U, health.operationTimeoutCount);
-        CHECK_EQ(1U, health.trackedFailureCount);
+        CHECK_EQ(0U, health.trackedFailureCount);
         CHECK_EQ(MAX31865State::Ready, health.state);
         CHECK(health.configurationKnown);
     }
@@ -1086,8 +1086,7 @@ bool timedSynchronizationLockFailureStaysTheResult()
              after.busLockFailureCount);
     CHECK_EQ(before.operationTimeoutCount + 1U,
              after.operationTimeoutCount);
-    CHECK_EQ(before.trackedFailureCount + 1U,
-             after.trackedFailureCount);
+    CHECK_EQ(before.trackedFailureCount, after.trackedFailureCount);
     CHECK_EQ(MAX31865State::Ready, after.state);
     CHECK(after.configurationKnown);
     CHECK_EQ(1U, fixture.scripted.eventCount());
@@ -1798,10 +1797,10 @@ bool firstLockTimeoutPreservesKnownReadyStateForMutatingOperations()
         const MAX31865Health health = fixture.driver.health();
         CHECK_EQ(MAX31865State::Ready, health.state);
         CHECK(health.configurationKnown);
-        CHECK_EQ(MAX31865DriverState::DEGRADED, health.driverState);
-        CHECK_EQ(1U, health.consecutiveFailures);
+        CHECK_EQ(MAX31865DriverState::READY, health.driverState);
+        CHECK_EQ(0U, health.consecutiveFailures);
         CHECK_EQ(1U, health.busLockTimeoutCount);
-        CHECK_EQ(1U, health.trackedFailureCount);
+        CHECK_EQ(0U, health.trackedFailureCount);
         CHECK_EQ(0U, fixture.scripted.matchingEventCount(EventKind::Transfer));
     }
 
@@ -1821,7 +1820,7 @@ bool firstLockTimeoutPreservesKnownReadyStateForMutatingOperations()
         const MAX31865Health health = fixture.driver.health();
         CHECK_EQ(MAX31865State::Ready, health.state);
         CHECK(health.configurationKnown);
-        CHECK_EQ(MAX31865DriverState::DEGRADED, health.driverState);
+        CHECK_EQ(MAX31865DriverState::READY, health.driverState);
         CHECK_EQ(1U, health.busLockTimeoutCount);
         CHECK_EQ(0U, fixture.scripted.matchingEventCount(EventKind::Transfer));
     }
@@ -1840,7 +1839,7 @@ bool firstLockTimeoutPreservesKnownReadyStateForMutatingOperations()
         const MAX31865Health health = fixture.driver.health();
         CHECK_EQ(MAX31865State::Ready, health.state);
         CHECK(health.configurationKnown);
-        CHECK_EQ(MAX31865DriverState::DEGRADED, health.driverState);
+        CHECK_EQ(MAX31865DriverState::READY, health.driverState);
         CHECK_EQ(1U, health.busLockTimeoutCount);
         CHECK_EQ(0U, fixture.scripted.matchingEventCount(EventKind::Transfer));
     }
@@ -1859,7 +1858,7 @@ bool firstLockTimeoutPreservesKnownReadyStateForMutatingOperations()
         const MAX31865Health health = fixture.driver.health();
         CHECK_EQ(MAX31865State::Ready, health.state);
         CHECK(health.configurationKnown);
-        CHECK_EQ(MAX31865DriverState::DEGRADED, health.driverState);
+        CHECK_EQ(MAX31865DriverState::READY, health.driverState);
         CHECK_EQ(1U, health.busLockTimeoutCount);
         CHECK_EQ(0U, fixture.scripted.matchingEventCount(EventKind::Transfer));
     }
@@ -2041,7 +2040,7 @@ bool readbackPatternLockTimeoutSkipsUnneededRestore()
     const MAX31865Health health = fixture.driver.health();
     CHECK_EQ(MAX31865State::Ready, health.state);
     CHECK(health.configurationKnown);
-    CHECK_EQ(MAX31865DriverState::DEGRADED, health.driverState);
+    CHECK_EQ(MAX31865DriverState::READY, health.driverState);
     CHECK_EQ(1U, health.busLockTimeoutCount);
     return true;
 }
@@ -3520,11 +3519,66 @@ bool healthVectorsCountFailuresInARow()
     MAX31865DeviceInfo info{};
     CHECK(!fixture.driver.probe(info).ok());
     CHECK(shows(4U, false));
+    // No bus lock, so nothing reached the chip.
+    for (const MAX31865Error code :
+         {MAX31865Error::BusLockTimeout, MAX31865Error::BusLockFailed})
+    {
+        fixture.scripted.resetLog();
+        fixture.scripted.clearFailures();
+        CHECK(fixture.scripted.addFailure(makeFailure(
+            EventKind::LockBus, 1U, code)));
+        CHECK_EQ(code, fixture.driver.readRegister(0U, value, 100U).code);
+        CHECK(shows(4U, false));
+    }
+    CHECK_EQ(1U, fixture.driver.health().busLockTimeoutCount);
+    CHECK_EQ(1U, fixture.driver.health().busLockFailureCount);
     CHECK(fail(true)); // A timeout counts like a failed transfer.
     CHECK(shows(5U, true));
     fixture.scripted.clearFailures();
     CHECK(fixture.driver.readRegister(0U, value, 100U).ok());
     CHECK(shows(0U, false));
+    return true;
+}
+
+bool sensorFaultClearsTheFailuresInARow()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    uint8_t value = 0U;
+    MAX31865FaultStatus fault{};
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+    fixture.scripted.resetLog();
+    CHECK(!fixture.driver.readRegister(0U, value, 100U).ok());
+    CHECK_EQ(1U, fixture.driver.health().consecutiveFailures);
+    const MAX31865Health before = fixture.driver.health();
+
+    fixture.scripted.device().forceReadySample(
+        1000U, max31865_cmd::FAULT_LOW_THRESHOLD);
+    fixture.scripted.setTimeUs(300000ULL);
+    for (uint8_t count = 1U; count <= 10U; ++count)
+    {
+        CHECK_EQ(MAX31865Error::DeviceFault,
+                 fixture.driver.readFaultStatus(fault, 100U).code);
+        const MAX31865Health health = fixture.driver.health();
+        CHECK_EQ(0U, health.consecutiveFailures);
+        CHECK_EQ(MAX31865DriverState::READY, health.driverState);
+        CHECK(health.online);
+        CHECK_EQ(before.trackedFailureCount, health.trackedFailureCount);
+        CHECK_EQ(before.trackedSuccessCount + count,
+                 health.trackedSuccessCount);
+        CHECK_EQ(count, health.faultObservationCount);
+    }
+    CHECK(fixture.driver.health().lastOkMs >= 300U);
+
+    // A failed transfer in the fault read still counts.
+    fixture.scripted.resetLog();
+    fixture.scripted.clearFailures();
+    CHECK(fixture.scripted.addFailure(makeFailure(
+        EventKind::Transfer, 1U, MAX31865Error::SpiTransferFailed)));
+    CHECK_EQ(MAX31865Error::SpiTransferFailed,
+             fixture.driver.readFaultStatus(fault, 100U).code);
+    CHECK_EQ(1U, fixture.driver.health().consecutiveFailures);
     return true;
 }
 
@@ -3651,6 +3705,8 @@ int main()
         {"raw reads work in Fault", rawReadsWorkInFaultAndJudgeNothing},
         {"desired configuration is readable in every state",
          desiredConfigurationIsReadableInEveryState},
-        {"health vectors", healthVectorsCountFailuresInARow}};
+        {"health vectors", healthVectorsCountFailuresInARow},
+        {"a sensor fault clears the failures in a row",
+         sensorFaultClearsTheFailuresInARow}};
     return runTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

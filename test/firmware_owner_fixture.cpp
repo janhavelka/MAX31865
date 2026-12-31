@@ -874,7 +874,7 @@ bool sharedArbiterDeadlineAndHealthBoundary()
     CHECK_EQ(1U, device.health().busLockTimeoutCount);
     CHECK_EQ(1U, device.health().operationTimeoutCount);
     CHECK_EQ(
-        FirmwareRtdEvent::DegradedHealth,
+        FirmwareRtdEvent::Published,
         application.classifyHealth());
 
     for (uint32_t attempt = 1U; attempt < 3U; ++attempt)
@@ -889,10 +889,27 @@ bool sharedArbiterDeadlineAndHealthBoundary()
     }
     CHECK_EQ(3U, device.health().busLockTimeoutCount);
     CHECK_EQ(3U, device.health().operationTimeoutCount);
+    // A busy bus says nothing about the chip, failed transfers do.
     CHECK_EQ(
-        FirmwareRtdEvent::OfflineHealth,
+        FirmwareRtdEvent::Published,
         application.classifyHealth());
     other.release();
+    const uint32_t transfers = script.matchingEventCount(EventKind::Transfer);
+    for (uint32_t attempt = 1U; attempt <= 3U; ++attempt)
+    {
+        CHECK(script.addFailure(makeFailure(
+            EventKind::Transfer,
+            transfers + attempt,
+            MAX31865Error::SpiTransferFailed)));
+        uint8_t value = 0U;
+        CHECK_EQ(
+            MAX31865Error::SpiTransferFailed,
+            device.readRegister(0U, value, 100U).code);
+        CHECK_EQ(
+            attempt < 3U ? FirmwareRtdEvent::DegradedHealth
+                         : FirmwareRtdEvent::OfflineHealth,
+            application.classifyHealth());
+    }
     return true;
 }
 

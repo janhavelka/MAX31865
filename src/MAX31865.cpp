@@ -1523,8 +1523,7 @@ bool MAX31865::isTrackedFailure(MAX31865Error error) const
 {
     switch (error)
     {
-        case MAX31865Error::BusLockTimeout:
-        case MAX31865Error::BusLockFailed:
+        // Bus lock errors are missing on purpose: nothing reached the chip.
         case MAX31865Error::SpiTransferFailed:
         case MAX31865Error::ChipSelectFailed:
         case MAX31865Error::GpioFailed:
@@ -1532,7 +1531,6 @@ bool MAX31865::isTrackedFailure(MAX31865Error error) const
         case MAX31865Error::DrdyTimeout:
         case MAX31865Error::RegisterVerifyFailed:
         case MAX31865Error::ProbeMismatch:
-        case MAX31865Error::DeviceFault:
         case MAX31865Error::RestoreFailed:
             return true;
         default:
@@ -1549,6 +1547,11 @@ MAX31865TrackingOutcome MAX31865::trackingFor(
         return trackedSuccess
             ? MAX31865TrackingOutcome::Success
             : MAX31865TrackingOutcome::Untracked;
+    }
+    if (status.code == MAX31865Error::DeviceFault)
+    {
+        // The transfers were good. The bad news is about the sensor.
+        return MAX31865TrackingOutcome::Success;
     }
     return isTrackedFailure(status.code)
         ? MAX31865TrackingOutcome::Failure
