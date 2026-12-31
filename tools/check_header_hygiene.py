@@ -26,6 +26,26 @@ CORE_SOURCES = (
     "src/MAX31865_Protocol.cpp",
 )
 GUARDED_HEADERS = ("MAX31865/ArduinoBackend.h",)
+# First column of the table in docs/DATASHEET_AUDIT.md. Some rows name no field
+# and no call, so nothing else notices if one is lost.
+CHIP_FUNCTIONS = (
+    "Bias on or off",
+    "Continuous conversion",
+    "One-shot conversion",
+    "Stop a running one-shot",
+    "2-, 3- or 4-wire connection",
+    "50 or 60 Hz notch",
+    "Automatic fault detection",
+    "Manual fault detection",
+    "Clear the fault latch",
+    "Conversion result and fault bit",
+    "Thresholds",
+    "Fault status",
+    "DRDY pin",
+    "All settings and the power-on image",
+    "Other resistors and thermistors",
+    "Reset, sleep mode, device ID",
+)
 
 
 def compile_probe(
@@ -103,6 +123,12 @@ def check_reference_tables() -> None:
         and not re.search(r"_(RESET|MASK|LAST)$", name)
     }
     missing = fields - set(re.findall(r"`([A-Z0-9_]+)`", functions))
+    rows = re.findall(r"^\| ([^|]+) \|", functions, re.M)[2:]
+    if tuple(rows) != CHIP_FUNCTIONS:
+        raise SystemExit(
+            "Function table in DATASHEET_AUDIT.md: rows differ from "
+            f"CHIP_FUNCTIONS: {sorted(set(rows) ^ set(CHIP_FUNCTIONS))}"
+        )
     if unknown or missing:
         raise SystemExit(
             "Function table in DATASHEET_AUDIT.md: "

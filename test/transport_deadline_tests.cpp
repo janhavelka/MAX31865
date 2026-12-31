@@ -3526,6 +3526,69 @@ bool desiredConfigurationIsReadableInEveryState()
     return true;
 }
 
+bool desiredConfigurationIsWhatTheChipHoldsInReady()
+{
+    // Both calls send more frames after the settings are proven. An error of a
+    // late frame then leaves the new settings, in the chip and in the driver.
+    for (const bool defaults : {false, true})
+    {
+        bool failedWithNewSettings = false;
+        for (uint32_t frame = 1U;; ++frame)
+        {
+            CHECK(frame < 20U);
+            DriverFixture fixture;
+            fixture.config.initialDeviceConfig.thresholds = {1000U, 8500U};
+            CHECK(fixture.begin().ok());
+            fixture.scripted.resetLog();
+            CHECK(fixture.scripted.addFailure(makeFailure(
+                EventKind::LockBus, frame, MAX31865Error::BusLockTimeout)));
+            uint8_t readBack = 0U;
+            const MAX31865Status status = defaults
+                ? fixture.driver.restoreWritableDefaults(100U)
+                : fixture.driver.writeRegisterVerified(
+                      max31865_cmd::REG_HIGH_FAULT_MSB, 0x60U, readBack, 100U);
+            if (fixture.driver.state() == MAX31865State::Ready)
+            {
+                const uint16_t high =
+                    fixture.driver.desiredConfiguration().thresholds.highCode;
+                CHECK_EQ(fixture.scripted.device().registerValue(
+                             max31865_cmd::REG_HIGH_FAULT_MSB),
+                         high >> 7U);
+                failedWithNewSettings =
+                    failedWithNewSettings || (!status.ok() && high != 8500U);
+            }
+            if (status.ok())
+            {
+                break;
+            }
+        }
+        CHECK(failedWithNewSettings);
+    }
+    return true;
+}
+
+bool rawReadsAndProbeCountNoFault()
+{
+    DriverFixture fixture;
+    CHECK(fixture.begin().ok());
+    fixture.scripted.device().forceReadySample(
+        1000U, max31865_cmd::FAULT_LOW_THRESHOLD);
+    uint8_t value = 0U;
+    uint8_t bytes[8]{};
+    MAX31865RegisterDump dump[8]{};
+    size_t count = 0U;
+    MAX31865DeviceInfo info{};
+    CHECK(fixture.driver.readRegister(7U, value, 100U).ok());
+    CHECK_EQ(max31865_cmd::FAULT_LOW_THRESHOLD, value);
+    CHECK(fixture.driver.readRegisters(0U, bytes, 8U, 100U).ok());
+    CHECK(fixture.driver.dumpRegisters(dump, 8U, count, 100U).ok());
+    CHECK(fixture.driver.probe(info).ok());
+    CHECK_EQ(max31865_cmd::FAULT_LOW_THRESHOLD, info.rawFaultStatus);
+    CHECK_EQ(0U, fixture.driver.health().faultObservationCount);
+    CHECK(!fixture.driver.health().hasLastFaultStatus);
+    return true;
+}
+
 bool healthVectorsCountFailuresInARow()
 {
     // Group [health], ids 01 and 02.
@@ -3849,6 +3912,9 @@ int main()
         {"raw reads work in Fault", rawReadsWorkInFaultAndJudgeNothing},
         {"desired configuration is readable in every state",
          desiredConfigurationIsReadableInEveryState},
+        {"desired configuration is what the chip holds in Ready",
+         desiredConfigurationIsWhatTheChipHoldsInReady},
+        {"raw reads and probe count no fault", rawReadsAndProbeCountNoFault},
         {"health vectors", healthVectorsCountFailuresInARow},
         {"a sensor fault clears the failures in a row",
          sensorFaultClearsTheFailuresInARow},

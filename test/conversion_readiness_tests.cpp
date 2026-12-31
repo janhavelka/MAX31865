@@ -456,6 +456,19 @@ bool timedGpioFailureRetainsFailureAndDeadlineProvenance()
     CHECK_EQ(1U, health.operationTimeoutCount);
     CHECK_EQ(1U, health.trackedFailureCount);
     CHECK_EQ(MAX31865State::Converting, health.state);
+
+    // The wait for an uncertain one-shot reads the pin in another place.
+    DriverFixture lost;
+    CHECK(lost.begin().ok());
+    CHECK(lost.driver.triggerSingleConversion(100U).ok());
+    CHECK(lost.driver.invalidateDeviceState().ok());
+    lost.scripted.advanceTimeMs(57U);
+    lost.scripted.resetLog();
+    CHECK(lost.scripted.addFailure(makeFailure(
+        EventKind::ReadDrdy, 1U, MAX31865Error::GpioFailed)));
+    CHECK_EQ(MAX31865Error::GpioFailed, lost.driver.recover(100U).code);
+    CHECK_EQ(1U, lost.driver.health().gpioFailureCount);
+    CHECK(lost.driver.recover(100U).ok());
     return true;
 }
 
@@ -3360,25 +3373,28 @@ bool sampleVectorsGiveEachConversionOnce()
 
 bool immediateReadMarksASampleThatMayBeOld()
 {
-    DriverFixture fixture(false);
-    CHECK(fixture.begin().ok());
-    CHECK(fixture.scripted.device().enqueueSample(8192U));
-    CHECK(fixture.scripted.device().enqueueSample(8192U, 0x80U));
-    CHECK(fixture.driver.startContinuous(100U).ok());
-    fixture.scripted.advanceTimeMs(56U);
-    MAX31865Sample sample{};
-    CHECK(fixture.driver.poll(sample).ok());
-    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) == 0U);
-    // The same conversion again: valid data, but nothing proves it is new.
-    CHECK(fixture.driver.readSample(sample).ok());
-    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_DATA_VALID) != 0U);
-    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) != 0U);
-    // A fault frame carries the mark too.
-    fixture.scripted.advanceTimeMs(18U);
-    CHECK_EQ(MAX31865Error::DeviceFault,
-             fixture.driver.readSample(sample).code);
-    CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) != 0U);
     static_assert(MAX31865_SAMPLE_FLAG_MAY_BE_OLD == 0x20U, "flag value");
+    for (const bool hasDrdy : {false, true})
+    {
+        DriverFixture fixture(hasDrdy);
+        CHECK(fixture.begin().ok());
+        CHECK(fixture.scripted.device().enqueueSample(8192U));
+        CHECK(fixture.scripted.device().enqueueSample(8192U, 0x80U));
+        CHECK(fixture.driver.startContinuous(100U).ok());
+        fixture.scripted.advanceTimeMs(56U);
+        MAX31865Sample sample{};
+        CHECK(fixture.driver.poll(sample).ok());
+        CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) == 0U);
+        // The same conversion again: valid data, but nothing proves it is new.
+        CHECK(fixture.driver.readSample(sample).ok());
+        CHECK((sample.flags & MAX31865_SAMPLE_FLAG_DATA_VALID) != 0U);
+        CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) != 0U);
+        // A fault frame carries the mark too.
+        fixture.scripted.advanceTimeMs(18U);
+        CHECK_EQ(MAX31865Error::DeviceFault,
+                 fixture.driver.readSample(sample).code);
+        CHECK((sample.flags & MAX31865_SAMPLE_FLAG_MAY_BE_OLD) != 0U);
+    }
     return true;
 }
 
