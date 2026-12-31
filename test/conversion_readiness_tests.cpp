@@ -2572,13 +2572,87 @@ bool stopAfterADrdyTimeoutKeepsErrorsAndNewFaults()
 }
 
 uint32_t gClockStepMs = 1U;
+uint32_t gClockBackMs = 0U;
 
-// A clock that only shows full steps, for example a 100 Hz tick count.
+// A clock that only shows full steps, for example a 100 Hz tick count, and
+// that can be corrected backwards.
 uint32_t steppedNowMs(void *user)
 {
     const uint32_t exact =
-        static_cast<ScriptedMax31865Transport *>(user)->nowMs();
+        static_cast<ScriptedMax31865Transport *>(user)->nowMs() - gClockBackMs;
     return exact - exact % gClockStepMs;
+}
+
+bool conversionWaitSurvivesClockCorrections()
+{
+    for (const uint32_t stepMs : {1U, 1000U})
+    {
+        // The last value is far more than the tolerance of 60 s.
+        for (const uint32_t backMs : {59950U, 60000U, 600000U})
+        {
+            for (const bool hasDrdy : {true, false})
+            {
+                gClockStepMs = stepMs;
+                gClockBackMs = 0U;
+                DriverFixture fixture(hasDrdy);
+                fixture.config.transport.nowMs = steppedNowMs;
+                fixture.config.clockResolutionMs = stepMs;
+                fixture.config.defaultOperationTimeoutMs = 4000U;
+                fixture.scripted.setTimeUs(3600000000U);
+                CHECK(fixture.begin().ok());
+                CHECK(fixture.scripted.device().enqueueSample(4100U));
+                CHECK(fixture.driver.triggerSingleConversion(4000U).ok());
+                fixture.scripted.advanceTimeMs(5U);
+                gClockBackMs = backMs;
+                if (backMs <= 60000U)
+                {
+                    bool ready = true;
+                    CHECK(fixture.driver.dataReady(ready).ok());
+                    CHECK(!ready);
+                }
+                // The chip needs 55 ms. The clock needs up to 60 s if it was
+                // corrected within the tolerance, and nothing after that.
+                fixture.scripted.advanceTimeMs(
+                    hasDrdy || backMs > 60000U ? 55U : 62000U);
+                MAX31865Sample sample{};
+                CHECK(fixture.driver.poll(sample).ok());
+                CHECK_EQ(4100U, sample.rawCode);
+            }
+        }
+    }
+    gClockStepMs = 1U;
+    gClockBackMs = 0U;
+    return true;
+}
+
+bool lateCallsStillEndTheWait()
+{
+    static constexpr uint64_t kDayUs = 86400000000U;
+    for (const bool hasDrdy : {true, false})
+    {
+        for (const uint64_t days : {25U, 35U, 49U})
+        {
+            DriverFixture lost(hasDrdy);
+            CHECK(lost.begin().ok());
+            CHECK(lost.driver.triggerSingleConversion(100U).ok());
+            CHECK(lost.driver.invalidateDeviceState().ok());
+            lost.scripted.advanceTimeUs(days * kDayUs);
+            lost.scripted.resetLog();
+            CHECK(lost.driver.recover(100U).ok());
+            CHECK_EQ(MAX31865State::Ready, lost.driver.state());
+
+            DriverFixture late(hasDrdy);
+            CHECK(late.begin().ok());
+            CHECK(late.scripted.device().enqueueSample(4100U));
+            CHECK(late.driver.triggerSingleConversion(100U).ok());
+            late.scripted.advanceTimeUs(days * kDayUs);
+            late.scripted.resetLog();
+            MAX31865Sample sample{};
+            CHECK(late.driver.readSingle(sample, 100U).ok());
+            CHECK_EQ(4100U, sample.rawCode);
+        }
+    }
+    return true;
 }
 
 bool waitsLastWholeClockStepsPlusOne()
@@ -2958,6 +3032,9 @@ int main()
          stopThatCannotRestoreIdleEndsInFault},
         {"waits last whole clock steps plus one",
          waitsLastWholeClockStepsPlusOne},
+        {"conversion wait survives clock corrections",
+         conversionWaitSurvivesClockCorrections},
+        {"late calls still end the wait", lateCallsStillEndTheWait},
         {"DRDY that stays high ends the wait", drdyThatStaysHighEndsTheWait},
         {"DRDY timeout holds when the clock wraps",
          drdyTimeoutHoldsWhenTheClockWraps},

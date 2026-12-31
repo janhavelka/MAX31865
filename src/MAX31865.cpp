@@ -73,7 +73,11 @@ uint32_t elapsedMs(uint32_t now, uint32_t start)
 
 bool timeReached(uint32_t now, uint32_t target)
 {
-    return static_cast<int32_t>(now - target) >= 0;
+    // A target lies at most two steps of the slowest clock after the start of
+    // its wait. If the clock then goes back by the tolerance, the target is
+    // still ahead. Every other distance is time that passed, up to 49 days.
+    return now - target <=
+        UINT32_MAX - kClockOlderToleranceMs - 2U * kMaxClockResolutionMs;
 }
 
 bool validWireMode(MAX31865WireMode mode)
@@ -1886,7 +1890,7 @@ void MAX31865::updateTimedReadiness(uint32_t nowMs)
 
     const uint32_t period = continuousConversionTimeMs();
     const uint32_t completions = 1U +
-        elapsedMs(nowMs, _nextReadyMs) / period;
+        (nowMs - _nextReadyMs) / period;
     const uint32_t overruns = _readyLatched
         ? completions
         : completions - 1U;
@@ -2681,15 +2685,11 @@ MAX31865Status MAX31865::dataReadyInternal(
                     MAX31865Error::OperationTimeout, operation);
             }
         }
-        // elapsedMs() still counts 25 days later, where timeReached() turns
-        // back to false.
-        const uint32_t overdueMs = elapsedMs(readinessNowMs, _nextReadyMs);
         if (out)
         {
             _resultMissing = false;
         }
-        else if (_resultMissing || overdueMs > 0U ||
-                 timeReached(readinessNowMs, _nextReadyMs))
+        else if (_resultMissing || timeReached(readinessNowMs, _nextReadyMs))
         {
             // A protected-input voltage fault can halt ADC updates beyond the
             // documented conversion maximum, leaving wired DRDY high forever.
@@ -2718,7 +2718,7 @@ MAX31865Status MAX31865::dataReadyInternal(
             const uint32_t oneMoreMs = _continuous
                 ? continuousConversionTimeMs()
                 : singleConversionTimeMs();
-            if (_resultMissing || overdueMs >= oneMoreMs)
+            if (_resultMissing || readinessNowMs - _nextReadyMs >= oneMoreMs)
             {
                 _resultMissing = true;
                 return MAX31865Status::Error(

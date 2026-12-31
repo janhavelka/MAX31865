@@ -52,7 +52,8 @@ enum class MAX31865TrackingOutcome : uint8_t;
  *
  * The clock has 32 bits. The time from the start to the next clock reading
  * must stay within 4294907295 ms (49.7 days). A reading up to 60 s older than
- * the start counts as no progress.
+ * the start counts as no progress. A clock set back by more than that ends a
+ * limit or a conversion wait too early.
  *
  * ### What each call does to the chip
  * A setting is gone after a power cycle. The chip has no memory, no wear and no

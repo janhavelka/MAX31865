@@ -78,6 +78,11 @@ publication is explicitly authorized.
   `OperationTimeout`. The timeout still counts in `operationTimeoutCount`.
 - A clock reading up to 60 s older than the start of a call counts as no
   progress. It ended the call with `OperationTimeout` before.
+- `poll()`, `readSingle()`, `stop()` and `recover()` end the wait for a
+  conversion also if they come 25 days or more after the start, or after the
+  clock was set back by more than 60 s. They could wait until the clock caught
+  up, for up to 25 days. After such a large step back the wait can end too
+  early.
 - Every FAULT_STATUS read that shows a fault now counts in the fault
   observation counters. Readiness checks counted only voltage faults, and
   `stop()` missed its second read. Without DRDY a faulted conversion can
