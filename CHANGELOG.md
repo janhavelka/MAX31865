@@ -59,8 +59,7 @@ publication is explicitly authorized.
   is made from the program. Scripts for the old console need a change:
   - A program sends `@<request> <boot> <command> *<crc32>` and gets `@R1`
     lines. `format` and the `REC`, `COMMAND_BEGIN`, `COMMAND_END`, `JOB_BEGIN`
-    and `JOB_END` lines are gone. `tools/run_max31865_hil.py` does not work with
-    the new console yet.
+    and `JOB_END` lines are gone.
   - `read` makes a new conversion, or waits for the next result while the chip
     measures. `latest` reads the last value again, as `read` did. `read` also
     replaces `wait` and `one`.
@@ -86,7 +85,14 @@ publication is explicitly authorized.
   - `timeout` is the only limit, `recover`, `one` and `wait` take no own one.
   - `010` is ten, not eight. Only `cvd` takes a number such as `3.9e-3`.
   - New: `config`, `flags` (alias `faults`), `latest`, `timing`, `invalidate`,
-    `apply`, `wire <wires> <notch>`, `result`, `color` and `selftest`.
+    `apply`, `wire <wires> <notch>`, `result`, `color` and `selftest`. `rtd`,
+    `offline` and `timeout` without an argument show their values.
+- `tools/run_max31865_hil.py` is new, with a plan of the tests for a shared
+  runner in `tools/testkit/`. It needs a bench file (`--bench`), compares the
+  commit of the firmware, tests all settings, thresholds, jobs and refusals, and
+  puts every setting back. `--full` replaces the `--include-...` options,
+  `--soak-seconds` the counts, `hil_logs/` the folder `.pio/hil_logs/`. CI runs
+  the plan against the console on the PC, and with faults that it must find.
 - The examples no longer wait for `Serial`. On the ESP32-S2 it stays false while
   RTS is off. The examples 01 to 05 wait 2 s before the first line. The monitor
   settings switch RTS off, and DTR on only for the ESP32-S2.

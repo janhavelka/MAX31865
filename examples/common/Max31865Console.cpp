@@ -11,13 +11,9 @@ namespace
 using Status = MAX31865Status;
 using State = MAX31865State;
 
-constexpr uint32_t PIECE_MS = 10U; // longest sleep of the driver in one piece
-constexpr uint32_t QUIET_MS = 85U; // then the console must read its input again, a normal one-shot is shorter
-
 Max31865Console *app = nullptr;
 MAX31865 &chip() { return app->driver; }
 uint32_t limit() { return app->timeoutMs; }
-uint32_t now() { return app->board.port.now(); }
 
 const char *yesNo(bool yes) { return yes ? "yes" : "no"; }
 
@@ -55,42 +51,13 @@ Status transfer(void *user, const uint8_t *tx, uint8_t *rx, size_t length, uint3
 }
 
 /**
- * The driver sleeps inside of its calls. After a long time the command becomes a job and the console reads its input
- * here. Only cached rows can run then, they show what the driver has stored. A stop counts after the call, because the
- * driver has no safe place to leave it.
+ * The driver sleeps inside of its calls. After 90 ms the command becomes a job with this limit. Then the console takes
+ * cached rows, they show what the driver has stored. A stop counts after the call, because the driver has no safe place
+ * to leave it.
  */
-void sleepMs(void *user, uint32_t ms)
-{
-    while (ms > 0U)
-    {
-        const uint32_t piece = ms < PIECE_MS ? ms : PIECE_MS;
-        app->config.transport.sleepMs(user, piece);
-        ms -= piece;
-        if (app->call == nullptr || now() - app->heardMs < QUIET_MS)
-        {
-            continue;
-        }
-        if (!app->isJob)
-        {
-            app->isJob = true;
-            app->call->startJob(limit() < DAY_MS / 4U ? 2U * limit() + 5000U : DAY_MS);
-        }
-        (void)app->call->keepGoing();
-        app->heardMs = now();
-    }
-}
-
-/** For the rows whose driver call can sleep. With -fsanitize=undefined GCC checks the table only if such templates return auto. */
-template <Function F>
-auto waits(Call &c)
-{
-    app->call = &c;
-    app->isJob = false;
-    app->heardMs = now();
-    const Result r = F(c);
-    app->call = nullptr;
-    return r;
-}
+uint32_t jobMs() { return limit() < DAY_MS / 4U ? 2U * limit() + 5000U : DAY_MS; }
+bool waits(uint32_t ms) { return app->console.wait(ms, jobMs()); }
+void sleepMs(void *, uint32_t ms) { (void)waits(ms); }
 
 void work()
 {
@@ -103,7 +70,6 @@ bool goOn(Call &c, uint32_t ms = 0U)
 {
     const bool go = c.pause(ms);
     work();
-    app->heardMs = now();
     return go;
 }
 
@@ -111,7 +77,6 @@ bool goOn(Call &c, uint32_t ms = 0U)
 void startSamples(Call &c, uint32_t count, uint32_t pauseMs)
 {
     const uint64_t ms = static_cast<uint64_t>(count) * (static_cast<uint64_t>(limit()) + pauseMs) + 5000U;
-    app->isJob = true;
     c.startSamples(ms > DAY_MS ? DAY_MS : static_cast<uint32_t>(ms));
 }
 
@@ -226,7 +191,7 @@ Result showSample(Call &c, const Result &r, const MAX31865Sample &sample)
     if ((sample.flags & MAX31865_SAMPLE_FLAG_FRAME_VALID) != 0U)
     {
         c.value("sample", sample.sampleCounter);
-        c.value("code", sample.rawCode);
+        c.value("rtd_code", sample.rawCode, named("code"));
     }
     if ((sample.flags & MAX31865_SAMPLE_FLAG_DATA_VALID) != 0U)
     {
@@ -322,6 +287,11 @@ Result setTimeout(Call &c)
     return {};
 }
 
+Result showOffline(Call &c)
+{
+    c.value("offline_after", chip().health().offlineThreshold, named("OFFLINE after failures in a row"));
+    return {};
+}
 Result setOffline(Call &c) { return answer(chip().setOfflineThreshold(static_cast<uint8_t>(c.integer(0)))); }
 
 Result init(Call &c)
@@ -360,7 +330,9 @@ Result config(Call &c)
     c.hexValue("config", found.config, 2);
     c.value("bias", (found.config & max31865_cmd::CONFIG_BIAS) != 0U ? "on" : "off");
     c.value("mode", (found.config & max31865_cmd::CONFIG_AUTO) != 0U ? "continuous" : "off");
-    c.value("wire", (found.config & max31865_cmd::CONFIG_3WIRE) != 0U ? "3" : "2/4");
+    // The chip has one bit for 2 and 4 wires, then only the driver knows which one was set.
+    const bool isTwo = chip().desiredConfiguration().wireMode == MAX31865WireMode::TwoWire;
+    c.value("wire", (found.config & max31865_cmd::CONFIG_3WIRE) != 0U ? 3 : isTwo ? 2 : 4);
     c.value("filter_hz", (found.config & max31865_cmd::CONFIG_FILTER_50HZ) != 0U ? 50 : 60);
     showLimits(c, found.limits);
     return {};
@@ -386,7 +358,7 @@ Result probe(Call &c)
     return found == want ? Result{} : different(found);
 }
 
-void showRtd(Call &c)
+Result showRtd(Call &c)
 {
     const MAX31865RtdConfig rtd = chip().rtdConfig();
     c.value("rref_mohm", steps(rtd.referenceResistorOhms), named("RREF", 3, "ohm"));
@@ -397,6 +369,7 @@ void showRtd(Call &c)
     c.value("cvd_a_e9", steps(rtd.coefficients.a, 1e9), named("CVD A", 9));
     c.value("cvd_b_e12", steps(rtd.coefficients.b, 1e12), named("CVD B", 12));
     c.value("cvd_c_e17", steps(rtd.coefficients.c, 1e17), named("CVD C", 17));
+    return {};
 }
 
 Result settings(Call &c)
@@ -407,8 +380,7 @@ Result settings(Call &c)
     c.value("bias", want.biasEnabled ? "on" : "off");
     showLimits(c, want.thresholds);
     c.row();
-    showRtd(c);
-    return {};
+    return showRtd(c);
 }
 
 Result timing(Call &c)
@@ -507,7 +479,7 @@ Result read(Call &c)
 /** A stop while the driver waited for VBIAS counts now, so the chip must not go on. */
 Result started(Call &c, const Status &s)
 {
-    if (s.ok() && app->isJob && !c.keepGoing())
+    if (s.ok() && !waits(0U))
     {
         c.cleanup(answer(chip().stop(limit())));
     }
@@ -550,7 +522,7 @@ Result latest(Call &c)
 
 /** A test only starts if the chip holds the settings of the driver, and puts them back at its end, also after an error or a stop. */
 template <Function F>
-auto test(Call &c)
+Result test(Call &c)
 {
     const Result before = compareSettings();
     if (!before.ok())
@@ -611,6 +583,7 @@ Result stream(Call &c)
 /** The driver writes a pattern to the low threshold, compares it and puts the old value back. */
 Result selftest(Call &c)
 {
+    c.startJob(jobMs());
     uint8_t found = 0U;
     const Result r = answer(chip().registerReadbackTest(found, limit()));
     if (r.ok())
@@ -643,7 +616,7 @@ Result clearFaults(Call &c)
     return r.ok() ? flags(c) : r;
 }
 template <Status (MAX31865::*Cycle)(MAX31865FaultStatus &, uint32_t)>
-auto faultCycle(Call &c)
+Result faultCycle(Call &c)
 {
     MAX31865FaultStatus faults{};
     const Result r = answer((chip().*Cycle)(faults, limit()));
@@ -799,7 +772,7 @@ Result convertOhms(Call &c)
     uint16_t code = 0U;
     float celsius = 0.0F;
     Status s = chip().resistanceToCode(ohms, code);
-    c.value("code", answer(s), code);
+    c.value("rtd_code", answer(s), code, named("code"));
     s = chip().resistanceToTemperature(ohms, celsius);
     showCelsius(c, s, celsius);
     return {};
@@ -812,7 +785,7 @@ Result convertCelsius(Call &c)
     Status s = chip().temperatureToResistance(celsius, ohms);
     showOhms(c, s, ohms);
     s = chip().temperatureToCode(celsius, code);
-    c.value("code", answer(s), code);
+    c.value("rtd_code", answer(s), code, named("code"));
     return {};
 }
 
@@ -825,39 +798,41 @@ constexpr Row TABLE[] = {
     Row("timeout", "<ms:1..86400000>", Class::Setting, "console", "Set it, a one-shot needs about 80 ms", setTimeout).example("timeout 250"),
     Row("wiring", "", Class::Cached, "console", "Pins and SPI clock of this program", wiring),
 
-    Row("read", "", Class::Clears, "measure", "New conversion, or the next result while the chip measures", waits<read>),
-    Row("start", "", Class::Setting, "measure", "Measure all the time, VBIAS on", waits<start>),
-    Row("trigger", "", Class::Setting, "measure", "Start one conversion and do not wait", waits<trigger>),
+    Row("read", "", Class::Clears, "measure", "New conversion, or the next result while the chip measures", read),
+    Row("start", "", Class::Setting, "measure", "Measure all the time, VBIAS on", start),
+    Row("trigger", "", Class::Setting, "measure", "Start one conversion and do not wait", trigger),
     Row("ready", "", Class::Read, "measure", "Is there a new result?", ready),
-    Row("poll", "", Class::Clears, "measure", "Take the new result, NoData if there is none", waits<poll>),
+    Row("poll", "", Class::Clears, "measure", "Take the new result, NoData if there is none", poll),
     Row("latest", "", Class::Clears, "measure", "Read the result registers now, the value may be old", latest),
-    Row("stop", "", Class::Setting, "measure", "End measuring, VBIAS as set with bias", waits<stop>),
+    Row("stop", "", Class::Setting, "measure", "End measuring, VBIAS as set with bias", stop),
 
-    Row("init", "", Class::Setting, "chip", "Write the settings of the start and forget all changes", waits<init>).alias("begin"),
-    Row("recover", "", Class::Setting, "chip", "Write the settings of the driver again and compare", waits<recover>),
+    Row("init", "", Class::Setting, "chip", "Write the settings of the start and forget all changes", init).alias("begin"),
+    Row("recover", "", Class::Setting, "chip", "Write the settings of the driver again and compare", recover),
     Row("probe", "", Class::Read, "chip", "Compare chip and driver, also finds a restart of the chip", probe),
     Row("config", "", Class::Read, "chip", "Read all settings from the chip", config),
     Row("settings", "", Class::Cached, "chip", "Settings and components that the driver uses", settings),
     Row("timing", "", Class::Cached, "chip", "Conversion and settling times", timing),
     Row("health", "", Class::Cached, "chip", "Counters and last times of the driver", health),
-    Row("stats reset", "", Class::Cached, "chip", "Set the counters of health to zero", resetStats),
+    Row("stats reset", "", Class::Setting, "chip", "Set the counters of health to zero", resetStats),
+    Row("offline", "", Class::Cached, "chip", "How many failures in a row mean OFFLINE", showOffline),
     Row("offline", "<failures:1..255>", Class::Setting, "chip", "OFFLINE after so many in a row", setOffline).example("offline 5"),
     Row("invalidate", "", Class::Setting, "chip", "Tell the driver that the chip can have restarted", invalidate),
     Row("end", "", Class::Setting, "chip", "Forget the chip without a transfer, use stop before", end),
 
-    Row("bias", "<on|off>", Class::Setting, "set", "VBIAS between conversions", waits<setBias>).example("bias off"),
-    Row("wire", "<2|3|4>", Class::Setting, "set", "Wires of the sensor", waits<setWire>).example("wire 4"),
-    Row("wire", "<2|3|4> <50|60>", Class::Setting, "set", "Wires and notch in one write", waits<setWireFilter>).example("wire 4 60"),
-    Row("filter", "<50|60>", Class::Setting, "set", "Notch in Hz", waits<setFilter>).example("filter 60"),
-    Row("thresholds raw", "<low:0..32767> <high:0..32767>", Class::Setting, "thresholds", "Fault thresholds as codes", waits<setLimitCodes>)
+    Row("bias", "<on|off>", Class::Setting, "set", "VBIAS between conversions", setBias).example("bias off"),
+    Row("wire", "<2|3|4>", Class::Setting, "set", "Wires of the sensor", setWire).example("wire 4"),
+    Row("wire", "<2|3|4> <50|60>", Class::Setting, "set", "Wires and notch in one write", setWireFilter).example("wire 4 60"),
+    Row("filter", "<50|60>", Class::Setting, "set", "Notch in Hz", setFilter).example("filter 60"),
+    Row("thresholds raw", "<low:0..32767> <high:0..32767>", Class::Setting, "thresholds", "Fault thresholds as codes", setLimitCodes)
         .example("thresholds raw 0 32767"),
-    Row("thresholds ohm", "<low:0.000..10000.000> <high:0.000..10000.000>", Class::Setting, "thresholds", "The same in ohm", waits<setLimitOhms>)
+    Row("thresholds ohm", "<low:0.000..10000.000> <high:0.000..10000.000>", Class::Setting, "thresholds", "The same in ohm", setLimitOhms)
         .example("thresholds ohm 80 140.5"),
-    Row("thresholds c", "<low:-273.150..2000.000> <high:-273.150..2000.000>", Class::Setting, "thresholds", "In degrees C", waits<setLimitCelsius>)
+    Row("thresholds c", "<low:-273.150..2000.000> <high:-273.150..2000.000>", Class::Setting, "thresholds", "In degrees C", setLimitCelsius)
         .example("thresholds c -40 125"),
-    Row("apply", "<wire:2|3|4> <50|60> <bias:on|off> <low:0..32767> <high:0..32767>", Class::Setting, "set", "All at once", waits<apply>)
+    Row("apply", "<wire:2|3|4> <50|60> <bias:on|off> <low:0..32767> <high:0..32767>", Class::Setting, "set", "All at once", apply)
         .example("apply 4 60 off 0 32767"),
 
+    Row("rtd", "", Class::Cached, "sensor", "Components that the driver uses", showRtd),
     Row("rtd", "<rref:350.000..10000.000> <r0:0.001..10000.000> <tau_us:0..409000000>", Class::Setting, "sensor", "Components", setRtd)
         .example("rtd 400 100 1000"),
     Row("rtd range", "<min_c:-273.150..2000.000> <max_c:-273.150..2000.000>", Class::Setting, "sensor", "Lowest, highest C", setRtdRange)
@@ -868,27 +843,27 @@ constexpr Row TABLE[] = {
     Row("convert ohm", "<0.000..10000.000>", Class::Cached, "convert", "Resistance to code and C", convertOhms).example("convert ohm 100"),
     Row("convert c", "<-273.150..2000.000>", Class::Cached, "convert", "Temperature to ohm and code", convertCelsius).example("convert c 25.5"),
 
-    Row("flags", "", Class::Read, "fault", "Read the fault status, it stays latched", waits<flags>).alias("faults"),
-    Row("fault-clear", "", Class::Clears, "fault", "Clear the latch and read it again", waits<clearFaults>),
-    Row("fault-auto", "", Class::Setting, "fault", "Automatic fault cycle, RC up to 100 us", waits<faultCycle<&MAX31865::runAutomaticFaultDetection>>),
-    Row("fault-manual", "", Class::Setting, "fault", "Fault cycle with the timing for a larger RC", waits<faultCycle<&MAX31865::runManualFaultDetection>>),
+    Row("flags", "", Class::Read, "fault", "Read the fault status, it stays latched", flags).alias("faults"),
+    Row("fault-clear", "", Class::Clears, "fault", "Clear the latch and read it again", clearFaults),
+    Row("fault-auto", "", Class::Setting, "fault", "Automatic fault cycle, RC up to 100 us", faultCycle<&MAX31865::runAutomaticFaultDetection>),
+    Row("fault-manual", "", Class::Setting, "fault", "Fault cycle with the timing for a larger RC", faultCycle<&MAX31865::runManualFaultDetection>),
 
     Row("reg read", "<addr:0..7>", Class::Clears, "reg", "Read one, 1 and 2 take the result", readRegister).example("reg read 0"),
     Row("reg read", "<addr:0..7> <count:1..8>", Class::Clears, "reg", "Read several", readRegisters).example("reg read 3 4"),
     Row("reg dump", "", Class::Clears, "reg", "Read all, takes the result", dump),
-    Row("reg write", "<addr:0..7> <value:0..255>", Class::Setting, "reg", "Write 0 or 3 to 6", waits<writeRegister>).example("reg write 6 0x40"),
-    Row("reg verify", "<addr:0..7> <value:0..255>", Class::Setting, "reg", "Write and show what it holds", waits<writeRegisterVerified>)
+    Row("reg write", "<addr:0..7> <value:0..255>", Class::Setting, "reg", "Write 0 or 3 to 6", writeRegister).example("reg write 6 0x40"),
+    Row("reg verify", "<addr:0..7> <value:0..255>", Class::Setting, "reg", "Write and show what it holds", writeRegisterVerified)
         .example("reg verify 6 0x40"),
-    Row("reg defaults", "", Class::Setting, "reg", "Write the power-on values, clear the fault latch", waits<defaults>),
+    Row("reg defaults", "", Class::Setting, "reg", "Write the power-on values, clear the fault latch", defaults),
 
     Row("driver probe", "", Class::Read, "driver", "As probe, but a difference puts the driver into Fault", driverProbe),
     Row("driver config", "", Class::Read, "driver", "As config, a difference puts it into Fault", driverConfig),
     Row("driver thresholds", "<raw|ohm|c>", Class::Read, "driver", "The thresholds alone, the same rule", driverLimits).example("driver thresholds raw"),
 
-    Row("stress", "<count:1..100000>", Class::Setting, "tests", "One-shots, one row for 100", waits<test<stress>>).example("stress 200"),
-    Row("stream", "<count:1..100000> <pause_ms:0..60000>", Class::Setting, "tests", "Measure all the time, one row each", waits<test<stream>>)
+    Row("stress", "<count:1..100000>", Class::Setting, "tests", "One-shots, one row for 100", test<stress>).example("stress 200"),
+    Row("stream", "<count:1..100000> <pause_ms:0..60000>", Class::Setting, "tests", "Measure all the time, one row each", test<stream>)
         .example("stream 10 100"),
-    Row("selftest", "", Class::Setting, "tests", "Write a pattern, compare it, put the old value back", waits<test<selftest>>),
+    Row("selftest", "", Class::Setting, "tests", "Write a pattern, compare it, put the old value back", test<selftest>),
 };
 static_assert(firstBadRow(TABLE) == -1);
 } // namespace
@@ -910,7 +885,7 @@ void Max31865Console::start(const MAX31865BeginConfig &startConfig, const MAX318
     setup = wired;
     timeoutMs = startConfig.defaultOperationTimeoutMs;
     console.effect(Effect::None); // every transfer reports from now on, so a command without one changes nothing
-    console.start(waits<init>);
+    console.start(init);
 }
 
 void Max31865Console::poll()

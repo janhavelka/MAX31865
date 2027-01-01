@@ -39,7 +39,7 @@ CS safe to release and the caller's buffers reusable, including on failure.
 
 The [hardware matrix](TESTING.md#required-hil-matrix) requires reviewed
 measurements for the actual firmware, boards and fixtures. A successful
-serial parse leaves [`hil_accepted` false](../tools/run_max31865_hil.py).
+serial parse leaves [`hil_accepted` false](https://github.com/janhavelka/MAX31865/blob/54a58ccef84e8f4619d1071855dbc9b93db817a6/tools/run_max31865_hil.py).
 Neither reviewed tip contains accepted results. The 20 offline tests at
 `e6549f4` passed. At `54a58cc` the [parser suite](https://github.com/janhavelka/MAX31865/blob/54a58ccef84e8f4619d1071855dbc9b93db817a6/tools/test_run_max31865_hil_parser.py)
 passed 21 cases, including a simulated successful serial session that

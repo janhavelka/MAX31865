@@ -33,10 +33,15 @@ jobs:
           python tools/check_deleted_api.py
           python tools/check_cli_contract.py
           python tools/testkit/check_copy.py
+          python tools/testkit/check_results.py
           python tools/check_version_metadata.py
           python tools/check_header_hygiene.py
           python tools/check_firmware_integration_contract.py
-          python tools/test_run_max31865_hil_parser.py
+
+      - name: Run the board test against the console on this machine
+        run: |
+          python tools/run_max31865_hil.py --bench docs/hil/bench.example.json --dry-run --full
+          python tools/run_native_hil_tests.py
 
       - name: Run strict native suite
         run: python tools/run_native_suite.py

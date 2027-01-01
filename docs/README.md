@@ -25,7 +25,7 @@ identify the revisions tested and the limits of the evidence.
 | [Arduino startup and settling](ARDUINO.md) | Fixed in `54a58cc` | The adapter registers CS before preloading HIGH and compensates for early wakeups. The core rechecks the budget before a fractional delay. |
 | [Retained port](https://github.com/janhavelka/MAX31865/blob/main/docs/RETAINED_BRANCH_AUDIT.md) | No cherry-pick | The four commits contain a historical adapter that violates today's callback contract, checks for that example, superseded interfaces and an identical wrapper. |
 | [ESP-IDF polling](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit) | Keep the proposed adapter archived | The 6.0.1 S3 configuration loop has no software deadline. Four simulated register tests verified call order only. The shipped core uses application callbacks. |
-| [Hardware acceptance](https://github.com/janhavelka/MAX31865/blob/main/docs/TESTING.md#required-hil-matrix) | Open evidence gap | Neither branch supplies reviewed board results. A successful serial parse alone leaves `hil_accepted` false. There is no reported board failure. |
+| [Hardware acceptance](https://github.com/janhavelka/MAX31865/blob/main/docs/TESTING.md#required-hil-matrix) | Open evidence gap | Neither branch supplies reviewed board results. A `PASS` of the [hardware runner](TESTING.md#hardware-runner) covers only its own cases. There is no reported board failure. |
 | [Data-sheet audit](DATASHEET_AUDIT.md) | Corrected documentation | Register mappings and conversion maxima stand. The source notes overstated several typical values as limits. Threshold equality remains a hardware question. |
 
 ### Findings that needed qualification

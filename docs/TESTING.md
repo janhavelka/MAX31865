@@ -18,7 +18,9 @@ python tools/testkit/check_copy.py
 python tools/check_version_metadata.py
 python tools/check_header_hygiene.py
 python tools/check_firmware_integration_contract.py
-python tools/test_run_max31865_hil_parser.py
+python tools/testkit/check_results.py
+python tools/run_max31865_hil.py --bench docs/hil/bench.example.json --dry-run --full
+python tools/run_native_hil_tests.py
 python tools/run_native_suite.py
 python tools/run_native_suite.py --sanitizer address
 python tools/run_native_suite.py --sanitizer undefined
@@ -97,51 +99,76 @@ GPIO suitability or connected hardware behavior.
 Retain raw evidence and review it independently before claiming hardware
 validation or release readiness.
 
-## Serial HIL evidence runner
+## Hardware runner
 
-> This runner speaks the format of the old console. The live commands below do
-> not work with the present example 06 until a new runner replaces it. Only the
-> offline test and the dry run still work.
+`tools/run_max31865_hil.py` tests a board with example 06 from the PC. The file
+is a table of cases, the program behind it is a copied shared part in
+`tools/testkit/`. The runner compares commit, version and board, and the
+settings in the chip with those of the driver. Then it runs the cases, puts
+back all settings and gives a verdict.
 
-`tools/run_max31865_hil.py` drives the machine format of example 06 through
-the documented `COMMAND_BEGIN`/`COMMAND_END` and `JOB_BEGIN`/`JOB_END`
-boundaries. Its parser is tested offline in CI and rejects mismatched command
-IDs, inconsistent status fields, incomplete jobs, missing typed evidence,
-partial register dumps, and lines longer than its host-side bound.
+| Exit code | Verdict | Meaning |
+| --- | --- | --- |
+| 0 | `PASS` | Every case was good, and all settings are as before. |
+| 1 | `FAIL` | Board, chip or library did something wrong. |
+| 2 | `BLOCKED` | Nothing was tested, for example a wrong option or other firmware. |
+| 3 | `INCONCLUSIVE` | Nobody can tell, for example after Ctrl+C or a lost port. |
 
-Inspect the non-I/O plan first:
+### Without a board
 
 ```bash
-python tools/test_run_max31865_hil_parser.py
-python tools/run_max31865_hil.py --dry-run
+python tools/run_max31865_hil.py --bench docs/hil/bench.example.json --dry-run --full
+python tools/run_native_hil_tests.py
 ```
 
-Live capture requires `pyserial` and a board running `ex_diagnostic_s2` or
-`ex_diagnostic_s3` with reviewed wiring. The default plan sends only
-observation commands after selecting machine output. On every boot, the
-firmware itself attempts `begin()` after successful transport setup. This
-can write CONFIG and thresholds and clear latched faults before capture.
+The first command lists what would be sent and what is not tested. The second
+one runs the plan against the shipped console with the chip model. Then it
+builds faults into copies of chip model, board and console, and none of these
+runs may end with `PASS`. CI runs both.
+
+### On a board
+
+1. Wire the converter as in `examples/common/BoardConfig.h`, or change that
+   file. Connect a sensor or a resistor with a known value.
+2. Commit, then build and upload `ex_diagnostic_s3` or `ex_diagnostic_s2`. The
+   runner accepts only firmware from a clean checkout with the same commit.
+3. Copy `docs/hil/bench.example.json` to a place outside of the repository and
+   change the fields below.
+4. Install `pyserial` and close the serial monitor. A run needs nobody at the
+   board and takes about one minute.
 
 ```powershell
-python tools/run_max31865_hil.py --port COM6
+python tools/run_max31865_hil.py --port COM6 --bench bench.json --framework arduino
+python tools/run_max31865_hil.py --port COM6 --bench bench.json --framework arduino --full
+python tools/run_max31865_hil.py --port COM6 --bench bench.json --framework arduino --full --soak-seconds 3600
 ```
 
-Enable sampling, stress and streaming separately as needed.
+Without `--full` only the cases without a write run. `--soak-seconds` makes the
+two jobs `stress` and `stream` longer. It counts 500 ms for a sample, so a job
+ends earlier: about 10 and 25 minutes for the 3600 s above. The plan fits the
+shipped `OPERATION_TIMEOUT_MS` of 250. `--plan fast-rc` adds the automatic fault
+cycle, only for an input filter RC up to 100 µs. `--help` shows all options.
 
-```powershell
-python tools/run_max31865_hil.py --port COM6 `
-  --include-sampling --sample-count 10 `
-  --include-stress --stress-count 100 `
-  --include-stream --stream-count 100 --stream-interval-ms 100
-```
+| Field | What to write |
+| --- | --- |
+| `board` | The 6 digits that `version` shows as `board`. |
+| `label` | The name on the board, so that a person finds it. |
+| `target` | `esp32s3` or `esp32s2`, as `version` shows it. |
+| `dtr` | `true` for the ESP32-S2, `false` for the ESP32-S3. |
+| `part` | Marking of the chip, RREF, sensor. |
+| `part_proof` | Stays `person`: the chip has no ID register, so you are the proof. |
+| `supply_mv` | Measured supply of the chip. |
+| `wiring` | Pins, DRDY wired or open, wires of the sensor, input filter RC. |
+| `other_devices` | Other chips on the same SPI bus, or an empty list. |
+| `ranges` | Lowest and highest good `res_mohm` and `temp_mc` of your sensor. Without them the values are not judged, and the result says so. |
+| `operator` | Who did the run. |
 
-`--include-register-dump` acknowledges DRDY by reading the RTD registers.
-`--include-fault-auto` is valid only for a fixture whose configured external
-RC time constant is at most 100 us; `--include-fault-manual` runs the timed
-two-step sequence. These flags do not inject a physical fault or validate a
-fault fixture by themselves.
+The other fields stay as they are. The result is in `hil_logs/<run_id>/`, which
+Git ignores. `result.json` names each case and all that was not tested. Store
+the newest full run as `docs/hil/<run_id>.json`, then
+`tools/testkit/check_results.py` checks it in CI. The repository has no result
+of a board yet.
 
-The runner writes raw serial, JSON, and Markdown under ignored `.pio/hil_logs/`.
-Dry-run artifacts have verdict `DRY_RUN_ONLY`. A successful live serial parse
-has verdict `SERIAL_CHECKS_PASSED_REVIEW_REQUIRED`, and every summary keeps
-`hil_accepted` false. The repository has no accepted board-run evidence.
+A `PASS` covers the cases of the plan with one board and one sensor. It does not
+replace the matrix above: an open or shorted sensor, a switched supply, a logic
+analyzer and a reference for the temperature need a person.

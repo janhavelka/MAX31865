@@ -7,6 +7,8 @@ docs/doxygen/
 # Older branches generate Doxygen HTML here.
 /docs/generated/html/
 __pycache__/
+# Results of tools/run_max31865_hil.py. The newest full one goes to docs/hil/.
+/hil_logs/
 
 # ESP-IDF build output that idf.py writes next to any example or project.
 # sdkconfig.defaults* and any committed sdkconfig.ci stay tracked.

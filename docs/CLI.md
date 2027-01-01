@@ -50,7 +50,7 @@ Reading 01h or 02h sets DRDY high, so `read`, `poll`, `latest`, `reg read` and
 
 `help` shows the class of each command: `cached` sends nothing to the chip,
 `read` changes nothing, `clears` takes a result or clears flags, `setting`
-changes the chip or the driver. No command asks for `confirm`: the chip has no
+changes the chip, the driver or its counters. No command asks for `confirm`: the chip has no
 memory that keeps a value without power and switches nothing outside. `start`,
 `trigger`, `bias on`, the tests and the fault cycles let the measuring current
 of the chip flow through the sensor, as each measurement does.
@@ -82,6 +82,9 @@ of 1000 µs and needs `fault-manual`. `fault-auto` is only for an RC up to
 
 `settings` shows what the driver wants, `config` reads what the chip holds.
 A setting stays until `init`, which writes the settings of the start again.
+The chip has one bit for 2 and 4 wires, so `config` shows for these two the
+number that the driver has. `rtd`, `offline` and `timeout` without an argument
+show their values.
 
 The thresholds are codes in the chip. New components give the same codes
 another meaning, so `rtd`, `rtd range` and `cvd` show the new values. Set the
@@ -142,11 +145,11 @@ A test starts only if the chip holds the settings of the driver. At its end,
 also after an error or `cancel`, it stops the chip, compares the settings and
 says `restored`.
 
-A command that takes longer than about 100 ms is a job. It says `accepted` with
-its time limit. During a job only `cached` commands run, the others end with
-`BUSY`. `status` names the job and `cancel` stops it. With a large input filter
-the driver itself waits long for VBIAS. A `cancel` counts when that call has
-returned.
+`selftest`, `stress`, `stream` and a command that takes longer than 90 ms are
+jobs. A job says `accepted` with its time limit. During a job only `cached`
+commands run, the others end with `BUSY`. `status` names the job and `cancel`
+stops it. With a large input filter the driver itself waits long for VBIAS. A
+`cancel` counts when that call has returned.
 
 The results are observations, no proof of accuracy, reliability or safety.
 
@@ -158,7 +161,7 @@ A line that starts with `@` gets only records:
 @<request> <boot> <command> *<crc32>
 @1 - version *45b7ed8c
 @2 5c1f09ae read *a29e355b
-@R1 boot=5c1f09ae seq=2 req=2 type=row cmd=read index=0 sample=1 code=8192 res_mohm=100000 temp_mc=0 *20c45211
+@R1 boot=5c1f09ae seq=2 req=2 type=row cmd=read index=0 sample=1 rtd_code=8192 res_mohm=100000 temp_mc=0 *f9031c1f
 @R1 boot=5c1f09ae seq=3 req=2 type=done cmd=read code=OK detail=0 effect=changed rows=1 *a4b9d3ff
 ```
 
@@ -171,5 +174,5 @@ A line that starts with `@` gets only records:
 - `done` is the end of the command. After lost output `result` repeats the last
   end that was not `cached`.
 
-`tools/run_max31865_hil.py` still speaks the format of the old console and does
-not work with this one. See [Testing](TESTING.md#serial-hil-evidence-runner).
+`tools/run_max31865_hil.py` is such a program. It tests a board and gives a
+verdict, see [Testing](TESTING.md#hardware-runner).

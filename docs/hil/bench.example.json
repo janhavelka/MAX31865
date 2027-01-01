@@ -1,0 +1,11 @@
+{
+ "format": "hil-bench", "format_version": 1,
+ "board": "a1b2c3", "label": "example", "target": "esp32s3",
+ "baud": 115200, "dtr": false,
+ "part": "MAX31865AAP+ on a breakout with 400 ohm RREF, PT100 at room temperature", "part_proof": "person",
+ "probe": {"identity": "none", "match": "yes"},
+ "supply_mv": 3300, "wiring": "SCK 12, MISO 13, MOSI 11, CS 10, DRDY open, 4 wires to the sensor, input filter 1000 us", "other_devices": [],
+ "allowed_classes": ["setting"], "off": [],
+ "ranges": {"res_mohm": [105900, 113700], "temp_mc": [15000, 35000]},
+ "operator": "initials"
+}

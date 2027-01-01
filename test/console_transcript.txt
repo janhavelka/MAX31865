@@ -30,7 +30,8 @@
   settings                         - [cached] Settings and components that the driver uses
   timing                           - [cached] Conversion and settling times
   health                           - [cached] Counters and last times of the driver
-  stats reset                      - [cached] Set the counters of health to zero
+  stats reset                      - [setting] Set the counters of health to zero
+  offline                          - [cached] How many failures in a row mean OFFLINE
   offline <failures:1..255>        - [setting] OFFLINE after so many in a row
   invalidate                       - [setting] Tell the driver that the chip can have restarted
   end                              - [setting] Forget the chip without a transfer, use stop before
@@ -45,6 +46,7 @@
   thresholds ohm <low:0.000..10000.000> <high:0.000..10000.000> - [setting] The same in ohm
   thresholds c <low:-273.150..2000.000> <high:-273.150..2000.000> - [setting] In degrees C
 [sensor]
+  rtd                              - [cached] Components that the driver uses
   rtd <rref:350.000..10000.000> <r0:0.001..10000.000> <tau_us:0..409000000> - [setting] Components
   rtd range <min_c:-273.150..2000.000> <max_c:-273.150..2000.000> - [setting] Lowest, highest C
   cvd <a:float> <b:float> <c:float> - [setting] Coefficients of the sensor
@@ -198,7 +200,7 @@
   config: 0x00
   bias: off
   mode: off
-  wire: 2/4
+  wire: 4
   filter_hz: 60
   low code: 0
   low resistance: 0.000 ohm
@@ -261,6 +263,16 @@
   high temperature: 124.994 C
   state: Ready
 [I] driver thresholds: OK (0), detail=0, effect=none
+> rtd
+  RREF: 400.000 ohm
+  R0: 100.000 ohm
+  input filter RC: 1000 us
+  lowest temperature: -200.000 C
+  highest temperature: 850.000 C
+  CVD A: 0.003908300
+  CVD B: -0.000000577500
+  CVD C: -0.00000000000418301
+[I] rtd: OK (0), detail=0, effect=none
 > rtd 430 100 100
   The thresholds in the chip now mean:
   low code: 6903
@@ -434,7 +446,21 @@
 [I] driver config: OK (0), detail=0, effect=none
 > apply 2 60 off 1 32000
 [I] apply: OK (0), detail=0, effect=changed, verified=yes
+> config
+  config: 0x00
+  bias: off
+  mode: off
+  wire: 2
+  filter_hz: 60
+  low code: 1
+  low resistance: 0.013 ohm
+  low temperature: none
+  high code: 32000
+  high resistance: 419.922 ohm
+  high temperature: none
+[I] config: OK (0), detail=0, effect=none
 > selftest
+[I] selftest: accepted, limit_ms=5400, cancel stops it
   read_back: 0xaa
 [I] selftest: OK (0), detail=0, effect=changed, restored=yes
 > stress 101
@@ -456,7 +482,7 @@
 > health
   OFFLINE after failures in a row: 5
   failures_in_row: 0
-  good_calls: 154
+  good_calls: 156
   failed_calls: 0
   result frames: 107
   good_frames: 107
@@ -475,13 +501,16 @@
   threshold_faults: 0
   reference_faults: 0
   voltage_faults: 0
-  last_ok_ms: 6321
+  last_ok_ms: 6219
   last_error_ms: none
-  last_sample_us: 6321766
+  last_sample_us: 6219772
 [I] health: OK (0), detail=0, effect=none
 > stats reset
 [I] stats reset: OK (0), detail=0, effect=none
 > offline 3
+[I] offline: OK (0), detail=0, effect=none
+> offline
+  OFFLINE after failures in a row: 3
 [I] offline: OK (0), detail=0, effect=none
 > recover
 [I] recover: OK (0), detail=0, effect=changed, verified=yes

@@ -20,11 +20,11 @@ const char *const SCRIPT[] = {
     "help", "help measure", "help thresholds", "version", "color off", "status", "cancel", "timeout", "timeout 200", "wiring",
     "read", "result", "trigger", "ready", "read", "start", "status", "read", "latest", "stop", "probe", "config", "settings", "timing",
     "bias on", "wire 3", "wire 4 50", "filter 60", "thresholds raw 0 32766", "thresholds ohm 80 140.5", "thresholds c -40 125",
-    "driver thresholds raw", "driver thresholds ohm", "driver thresholds c", "rtd 430 100 100", "rtd range -100 400", "cvd 3.9083e-3 -5.775e-7 -4.18301e-12", "settings",
+    "driver thresholds raw", "driver thresholds ohm", "driver thresholds c", "rtd", "rtd 430 100 100", "rtd range -100 400", "cvd 3.9083e-3 -5.775e-7 -4.18301e-12", "settings",
     "convert code 8192", "convert ohm 100", "convert c 25.5", "flags", "fault-clear", "fault-auto", "fault-manual",
     "reg read 0", "reg read 1 2", "reg dump", "reg write 6 0x40", "reg verify 5 0x20", "driver probe", "driver config",
-    "apply 2 60 off 1 32000", "selftest", "stress 101",
-    "stream 2 30", "health", "stats reset", "offline 3", "recover", "reg defaults", "invalidate", "init", "start", "stop", "end", "init"};
+    "apply 2 60 off 1 32000", "config", "selftest", "stress 101",
+    "stream 2 30", "health", "stats reset", "offline 3", "offline", "recover", "reg defaults", "invalidate", "init", "start", "stop", "end", "init"};
 /** Needs a result that is ready, so it is not in the script. */
 const char *const POLL = "poll";
 

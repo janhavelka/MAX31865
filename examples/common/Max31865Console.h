@@ -35,8 +35,5 @@ public:
     MAX31865 driver;
     MAX31865BeginConfig config; ///< Settings of `init`, with the transport of the main program.
     MAX31865Status setup;
-    uint32_t timeoutMs = 0U;       ///< Limit of one driver call.
-    testkit::Call *call = nullptr; ///< The command whose driver call may sleep.
-    uint32_t heardMs = 0U;         ///< Last time that the console could read a line.
-    bool isJob = false;
+    uint32_t timeoutMs = 0U;    ///< Limit of one driver call.
 };

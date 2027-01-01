@@ -16,7 +16,9 @@ examples/common/Max31865Console.cpp
 examples/common/Max31865Console.h
 examples/common/testkit/testkit_console.cpp
 examples/common/testkit/testkit_console.h
+examples/common/testkit/testkit_git.cmake
 examples/common/testkit/testkit_port.h
+examples/common/testkit/testkit_program.h
 idf_component.yml
 include/MAX31865/ArduinoBackend.h
 include/MAX31865/CommandTable.h

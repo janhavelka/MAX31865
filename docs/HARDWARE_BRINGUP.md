@@ -90,7 +90,9 @@ power supply, firmware version/commit, compiler environment, temperature
 reference, analyzer traces, raw logs, test result, date, and reviewer. Target
 compilation or a passing host model is not HIL evidence.
 
-Example 06 calls `begin()` at startup, which can clear latched faults before
-the first command. The [serial harness](TESTING.md#serial-hil-evidence-runner)
-does not work with its new console yet, so keep the raw serial log. The
-repository has no accepted board-run evidence.
+The [hardware runner](TESTING.md#hardware-runner) tests a board with example 06
+and stores commit, answers and verdict. It cannot change the wires, so do the
+fault checks above by hand in the console: open or short one lead, use
+`fault-manual`, compare the bits, connect the lead, then use `fault-clear` and
+`read`. Example 06 calls `begin()` at startup, which can clear latched faults
+before the first command. The repository has no accepted board-run evidence.

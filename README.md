@@ -188,7 +188,8 @@ restart of the chip, which the driver itself does not notice in `Ready`.
   settings                         - [cached] Settings and components that the driver uses
   timing                           - [cached] Conversion and settling times
   health                           - [cached] Counters and last times of the driver
-  stats reset                      - [cached] Set the counters of health to zero
+  stats reset                      - [setting] Set the counters of health to zero
+  offline                          - [cached] How many failures in a row mean OFFLINE
   offline <failures:1..255>        - [setting] OFFLINE after so many in a row
   invalidate                       - [setting] Tell the driver that the chip can have restarted
   end                              - [setting] Forget the chip without a transfer, use stop before
@@ -203,6 +204,7 @@ restart of the chip, which the driver itself does not notice in `Ready`.
   thresholds ohm <low:0.000..10000.000> <high:0.000..10000.000> - [setting] The same in ohm
   thresholds c <low:-273.150..2000.000> <high:-273.150..2000.000> - [setting] In degrees C
 [sensor]
+  rtd                              - [cached] Components that the driver uses
   rtd <rref:350.000..10000.000> <r0:0.001..10000.000> <tau_us:0..409000000> - [setting] Components
   rtd range <min_c:-273.150..2000.000> <max_c:-273.150..2000.000> - [setting] Lowest, highest C
   cvd <a:float> <b:float> <c:float> - [setting] Coefficients of the sensor

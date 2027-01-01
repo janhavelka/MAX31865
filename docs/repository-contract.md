@@ -15,6 +15,9 @@
 - `test/`: native model, protocol, deadline, fault, conversion, API, Arduino
   backend, and consumer-neutral firmware-owner fixture tests.
 - `tools/` and `scripts/`: reproducible validation/version helpers.
+  `tools/run_max31865_hil.py` is the plan of the board test, `tools/testkit/`
+  the copied runner behind it.
+- `docs/hil/`: example of a bench file and results of board runs.
 - `tools/package_manifest.txt`: sorted list of expected package paths.
 - `CMakeLists.txt` and `idf_component.yml`: core-only ESP-IDF component metadata.
 
