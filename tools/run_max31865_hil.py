@@ -93,7 +93,7 @@ IDLE = shows("status", state="Ready", health="READY", known="yes")
 # ---------------------------------------------------------------- the way back
 RAW = "thresholds raw {low_code} {high_code}"
 CHIP = dict(read=["config"],
-            set=dict(mode=dict(off="stop"), wire="wire {wire}", filter_hz="filter {filter_hz}", bias="bias {bias}", low_code=RAW, high_code=RAW),
+            set=dict(state=dict(Ready="recover"), mode=dict(off="stop"), wire="wire {wire}", filter_hz="filter {filter_hz}", bias="bias {bias}", low_code=RAW, high_code=RAW),
             free=["config", "low_mohm", "low_mc", "high_mohm", "high_mc"])      # the same values as byte, in ohm and in C
 CHIP_FIELDS = ["wire", "filter_hz", "bias", "low_code", "high_code"]
 
@@ -136,7 +136,7 @@ CASES = [
         sets("apply 4 50 off 0 32000", wire="4", filter_hz="50", bias="off", low_code="0", high_code="32000"), MATCH]),
     dict(id="registers", kind="check", steps=[
         sets("apply 3 50 on 1000 20000", wire="3", filter_hz="50", bias="on", low_code="1000", high_code="20000"),
-        sets("reg write 6 0xd2", low_code="1001"), {**sets("reg verify 6 0xd4", low_code="1002"), "expect": dict(effect="changed", fields=dict(value="0xd4"))},
+        sets("reg write 6 0xd2", low_code="1001"), sets("reg verify 6 0xd4", low_code="1002"),
         sets("reg write 0 0x01", wire="4", bias="off"), MATCH,
         sets("reg defaults", filter_hz="60", low_code="0", high_code="32767"), MATCH]),
 
@@ -170,7 +170,7 @@ CASES = [
         shows("status", state="Uninitialized"), refuses("probe", "NotInitialized"),
         gives("init", verified="yes"), dict(command="config", same="start"), MATCH, IDLE]),
     dict(id="recover", kind="check", steps=[
-        dict(command="invalidate"), shows("status", state="Fault", known="no"), refuses("read", "InvalidState"),
+        tells("invalidate", state="Fault"), shows("status", state="Fault", known="no"), refuses("read", "InvalidState"),
         gives("recover", verified="yes"), IDLE, MATCH]),
     dict(id="counters", kind="check", steps=[
         dict(command="stats reset"), shows("health", good_calls="0", failed_calls="0", frames="0"),

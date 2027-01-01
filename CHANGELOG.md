@@ -68,11 +68,18 @@ publication is explicitly authorized.
     with `ProbeMismatch`.
   - `settings` shows the settings that the driver wants, without a transfer.
     `config` reads the chip, `driver config` is the old command.
-  - `init` (or `begin`) also works while the driver is started.
+  - `init` (or `begin`) also works while the driver is started. `recover` also
+    ends a job and starts the driver after `end`.
   - No command needs `confirm`, a last word `confirm` is ignored.
   - `stream <count> <pause>`: `count` is the number of reads, not of good
     results, and the second number is a pause between them.
-  - `status` replaces `state` and `job`. `health` shows the counters of the
+  - `stop` no longer ends a job, use `cancel`. During a job `stop` and `ready`
+    are refused with `BUSY`.
+  - A sample no longer shows the raw register, its flags (also "may be old"),
+    the channel and the times `read_us` and `ready_us`. `ready` no longer says
+    if DRDY or the time decided.
+  - `status` replaces `state` and `job`. It names the job, but no longer shows
+    its attempts, good and failed samples. `health` shows the counters of the
     driver, `stats reset` replaces `counters clear`. `telemetry` and the own SPI
     counters of the console are gone.
   - `rtd <rref> <r0> <tau_us>` and `rtd range <min_c> <max_c>` replace

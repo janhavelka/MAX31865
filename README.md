@@ -182,7 +182,7 @@ restart of the chip, which the driver itself does not notice in `Ready`.
   stop                             - [setting] End measuring, VBIAS as set with bias
 [chip]
   init                             - [setting] Write the settings of the start and forget all changes
-  recover                          - [setting] Write the settings of the driver again and compare
+  recover                          - [setting] Stop, write the settings again and compare. After end as init
   probe                            - [read] Compare chip and driver, also finds a restart of the chip
   config                           - [read] Read all settings from the chip
   settings                         - [cached] Settings and components that the driver uses

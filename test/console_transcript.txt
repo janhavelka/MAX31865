@@ -24,7 +24,7 @@
   stop                             - [setting] End measuring, VBIAS as set with bias
 [chip]
   init                             - [setting] Write the settings of the start and forget all changes
-  recover                          - [setting] Write the settings of the driver again and compare
+  recover                          - [setting] Stop, write the settings again and compare. After end as init
   probe                            - [read] Compare chip and driver, also finds a restart of the chip
   config                           - [read] Read all settings from the chip
   settings                         - [cached] Settings and components that the driver uses
@@ -197,6 +197,7 @@
   want_high_code: 32767
 [I] probe: OK (0), detail=0, effect=none
 > config
+  state: Ready
   config: 0x00
   bias: off
   mode: off
@@ -447,6 +448,7 @@
 > apply 2 60 off 1 32000
 [I] apply: OK (0), detail=0, effect=changed, verified=yes
 > config
+  state: Ready
   config: 0x00
   bias: off
   mode: off

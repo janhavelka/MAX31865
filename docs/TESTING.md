@@ -124,7 +124,8 @@ python tools/run_native_hil_tests.py
 The first command lists what would be sent and what is not tested. The second
 one runs the plan against the shipped console with the chip model. Then it
 builds faults into copies of chip model, board and console, and none of these
-runs may end with `PASS`. CI runs both.
+runs may end with `PASS`. At last it stops runs with Ctrl+C, a lost port or
+a killed runner, and everything must be put back. CI runs both.
 
 ### On a board
 
@@ -161,13 +162,19 @@ cycle, only for an input filter RC up to 100 µs. `--help` shows all options.
 | `wiring` | Pins, DRDY wired or open, wires of the sensor, input filter RC. |
 | `other_devices` | Other chips on the same SPI bus, or an empty list. |
 | `ranges` | Lowest and highest good `res_mohm` and `temp_mc` of your sensor. Without them the values are not judged, and the result says so. |
+| `off` | Stays `["recover"]`. If the runner cannot read the settings, it sends this to end the measuring and start the driver. |
 | `operator` | Who did the run. |
 
-The other fields stay as they are. The result is in `hil_logs/<run_id>/`, which
-Git ignores. `result.json` names each case and all that was not tested. Store
-the newest full run as `docs/hil/<run_id>.json`, then
-`tools/testkit/check_results.py` checks it in CI. The repository has no result
-of a board yet.
+The other fields stay as they are. After Ctrl+C during a conversion the verdict
+is `FAIL` and not `INCONCLUSIVE`, because the driver refuses to read the settings
+then. They are put back all the same. If `status` shows another state than
+`Ready` before a run, type `recover` first. Else the run ends with `BLOCKED` or
+`FAIL`.
+
+The result is in `hil_logs/<run_id>/`, which Git ignores. `result.json` names
+each case and all that was not tested. Store the newest full run as
+`docs/hil/<run_id>.json`, then `tools/testkit/check_results.py` checks it in CI.
+The repository has no result of a board yet.
 
 A `PASS` covers the cases of the plan with one board and one sensor. It does not
 replace the matrix above: an open or shorted sensor, a switched supply, a logic

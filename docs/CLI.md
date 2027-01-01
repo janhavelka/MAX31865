@@ -80,7 +80,8 @@ of 1000 µs and needs `fault-manual`. `fault-auto` is only for an RC up to
 
 ## Settings
 
-`settings` shows what the driver wants, `config` reads what the chip holds.
+`settings` shows what the driver wants, `config` reads what the chip holds and
+shows the state of the driver.
 A setting stays until `init`, which writes the settings of the start again.
 The chip has one bit for 2 and 4 wires, so `config` shows for these two the
 number that the driver has. `rtd`, `offline` and `timeout` without an argument
@@ -110,7 +111,9 @@ The driver does not notice a restart of the chip in `Ready`. The next
 conversions then run with the power-on thresholds, see the
 [limitations](KNOWN_LIMITATIONS.md). `probe` finds it: it compares the
 registers with the settings of the driver and says `match: no`. It does not
-change the driver. `recover` writes the settings again.
+change the driver. `recover` writes the settings again and compares them. It
+works in every state: it also ends a job or a measurement, and after `end` it
+starts the driver as `init` does.
 
 ```console
 > probe
@@ -147,8 +150,8 @@ says `restored`.
 
 `selftest`, `stress`, `stream` and a command that takes longer than 90 ms are
 jobs. A job says `accepted` with its time limit. During a job only `cached`
-commands run, the others end with `BUSY`. `status` names the job and `cancel`
-stops it. With a large input filter the driver itself waits long for VBIAS. A
+commands run, the others end with `BUSY`. `status` names the job, `cancel` and
+`recover` stop it. With a large input filter the driver itself waits long for VBIAS. A
 `cancel` counts when that call has returned.
 
 The results are observations, no proof of accuracy, reliability or safety.

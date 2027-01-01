@@ -143,6 +143,14 @@ Result compareSettings()
     return found == wantedSettings() ? Result{} : different(found);
 }
 
+/** For a driver call that writes after its last comparison, or compares nothing. */
+Result compared(Call &c, const Status &s)
+{
+    const Result r = s.ok() ? compareSettings() : answer(s);
+    c.verified(r.ok());
+    return r;
+}
+
 // ---------------------------------------------------------------- values
 
 /** Steps of the last shown place. */
@@ -314,7 +322,11 @@ Result end(Call &)
     return {};
 }
 
-Result recover(Call &c) { return written(c, chip().recover(limit())); }
+/** Brings the chip back from every state, so a program can always send it. Without a started driver it is init. */
+Result recover(Call &c)
+{
+    return chip().state() == State::Uninitialized ? init(c) : compared(c, chip().recover(limit()));
+}
 Result invalidate(Call &) { return answer(chip().invalidateDeviceState()); }
 
 // ---------------------------------------------------------------- settings
@@ -327,6 +339,7 @@ Result config(Call &c)
     {
         return answer(s);
     }
+    showState(c);
     c.hexValue("config", found.config, 2);
     c.value("bias", (found.config & max31865_cmd::CONFIG_BIAS) != 0U ? "on" : "off");
     c.value("mode", (found.config & max31865_cmd::CONFIG_AUTO) != 0U ? "continuous" : "off");
@@ -489,16 +502,7 @@ Result start(Call &c) { return started(c, chip().startContinuous(limit())); }
 Result trigger(Call &c) { return started(c, chip().triggerSingleConversion(limit())); }
 
 /** In continuous mode the driver does not compare the settings here, so a restart of the chip shows now. */
-Result stop(Call &c)
-{
-    Result r = answer(chip().stop(limit()));
-    if (r.ok())
-    {
-        r = compareSettings();
-    }
-    c.verified(r.ok());
-    return r;
-}
+Result stop(Call &c) { return compared(c, chip().stop(limit())); }
 
 Result ready(Call &c)
 {
@@ -682,7 +686,7 @@ Result writeRegisterVerified(Call &c)
     }
     return written(c, s);
 }
-Result defaults(Call &c) { return written(c, chip().restoreWritableDefaults(limit())); }
+Result defaults(Call &c) { return compared(c, chip().restoreWritableDefaults(limit())); }
 
 // ---------------------------------------------------------------- reads of the driver that judge the chip
 
@@ -807,7 +811,7 @@ constexpr Row TABLE[] = {
     Row("stop", "", Class::Setting, "measure", "End measuring, VBIAS as set with bias", stop),
 
     Row("init", "", Class::Setting, "chip", "Write the settings of the start and forget all changes", init).alias("begin"),
-    Row("recover", "", Class::Setting, "chip", "Write the settings of the driver again and compare", recover),
+    Row("recover", "", Class::Setting, "chip", "Stop, write the settings again and compare. After end as init", recover).off(),
     Row("probe", "", Class::Read, "chip", "Compare chip and driver, also finds a restart of the chip", probe),
     Row("config", "", Class::Read, "chip", "Read all settings from the chip", config),
     Row("settings", "", Class::Cached, "chip", "Settings and components that the driver uses", settings),

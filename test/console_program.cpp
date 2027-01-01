@@ -37,14 +37,14 @@ private:
     const uint32_t _start = ProgramPort::now();
 };
 
-/** All that a run can change: the registers of the chip, then the values that only the driver and the console have. */
+/** All that a run can change: the state, the registers of the chip, then the values that only driver and console have. */
 std::string settings(const Max31865DeviceModel &chip, const Max31865Console &app)
 {
     const MAX31865RtdConfig rtd = app.driver.rtdConfig();
     char text[300];
     (void)std::snprintf(
-        text, sizeof(text), "%02x %02x%02x %02x%02x wires=%u rtd=%g,%g,%u,%g,%g cvd=%g,%g,%g offline=%u timeout=%u",
-        chip.registerValue(0U), chip.registerValue(3U), chip.registerValue(4U), chip.registerValue(5U), chip.registerValue(6U),
+        text, sizeof(text), "%s %02x %02x%02x %02x%02x wires=%u rtd=%g,%g,%u,%g,%g cvd=%g,%g,%g offline=%u timeout=%u",
+        max31865StateName(app.driver.state()), chip.registerValue(0U), chip.registerValue(3U), chip.registerValue(4U), chip.registerValue(5U), chip.registerValue(6U),
         static_cast<unsigned>(app.driver.desiredConfiguration().wireMode), static_cast<double>(rtd.referenceResistorOhms),
         static_cast<double>(rtd.nominalResistanceOhms), static_cast<unsigned>(rtd.inputFilterTimeConstantUs),
         static_cast<double>(rtd.minimumTemperatureC), static_cast<double>(rtd.maximumTemperatureC),

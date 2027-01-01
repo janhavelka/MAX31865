@@ -247,6 +247,42 @@ bool eachFailedFrameIsToldAndTestsPutTheSettingsBack()
     return true;
 }
 
+/** Each written frame arrives once with a wrong bit, and the SPI reports nothing. */
+bool aWrongBitInAWriteIsNotCalledVerified()
+{
+    static MAX31865Transport real;
+    static uint32_t writes;
+    static uint32_t bad;
+    for (const char *const line : {"init", "recover", "reg defaults", "stop", "bias on", "wire 3 50", "filter 50", "thresholds raw 100 200", "apply 3 50 on 5 6", "reg write 0 1"}) {
+        for (bad = 1U;; ++bad) {
+            ConsoleBench bench(false);
+            if (std::string(line) == "stop") {
+                CHECK(has(bench.say("start"), ": OK (0)"));
+            }
+            real = bench.app.config.transport;
+            writes = 0U;
+            bench.app.config.transport.transfer = [](void *user, const uint8_t *tx, uint8_t *rx, size_t length, uint32_t timeoutMs) {
+                uint8_t sent[max31865_cmd::NUM_REGISTERS + 1U];
+                (void)memcpy(sent, tx, length);
+                const bool isBad = (tx[0] & max31865_cmd::WRITE_BIT) != 0U && ++writes == bad;
+                sent[1] = static_cast<uint8_t>(sent[1] ^ (isBad ? 0x01U : 0x00U));
+                return real.transfer(user, sent, rx, length, timeoutMs);
+            };
+            const std::string text = bench.say(line);
+            const std::string probe = bench.say("probe");
+            if (has(text, "verified=yes") && !has(probe, "  match: yes")) {
+                fprintf(stderr, "%s, written frame %u\n%s%s", line, static_cast<unsigned>(bad), text.c_str(), probe.c_str());
+                return false;
+            }
+            if (writes < bad) {
+                CHECK(has(text, "verified=yes") && bad > 1U);
+                break;
+            }
+        }
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- jobs
 
 bool aStopAtAnyTimePutsTheSettingsBack()
@@ -285,6 +321,22 @@ bool commandsDuringAJob()
     // The limit holds the whole job, but no more than a day. In 32 bits the second one would be 79 s.
     CHECK(has(bench.sayDuring("stream 100 60000", 9U, "cancel"), "limit_ms=6030000,"));
     CHECK(has(bench.sayDuring("stream 71287 60000", 9U, "cancel"), "limit_ms=86400000,"));
+    return true;
+}
+
+/** A program sends it to end the measuring, and does not know what was before. */
+bool recoverComesBackFromEveryState()
+{
+    for (const char *const line : {"read", "start", "trigger", "invalidate", "end"}) {
+        ConsoleBench bench;
+        const std::string before = bench.settings();
+        CHECK(has(bench.say(line), ": OK (0)"));
+        CHECK(has(bench.say("recover"), "[I] recover: OK (0), detail=0, effect=changed, verified=yes"));
+        CHECK(has(bench.say("status"), "  state: Ready") && bench.settings() == before && bench.isIdle());
+    }
+    ConsoleBench bench;
+    const std::string text = bench.sayDuring("stream 3 20", 5U, "recover");
+    CHECK(has(text, "[E] stream: CANCELLED (-)") && has(text, "[I] recover: OK (0)") && bench.isIdle());
     return true;
 }
 
@@ -440,6 +492,7 @@ bool aFailedPinSetupIsTheAnswerOfInit()
     ConsoleBench bench(false, nullptr, MAX31865Status::Error(MAX31865Error::GpioFailed, "SPI pins"));
     CHECK(has(bench.startText, "GpioFailed (13), detail=0, effect=none, SPI pins"));
     CHECK(has(bench.say("init"), "[E] init: GpioFailed"));
+    CHECK(has(bench.say("recover"), "[E] recover: GpioFailed"));
     CHECK(has(bench.say("probe"), "[E] probe: NotInitialized"));
     CHECK(has(bench.say("status"), "  state: Uninitialized"));
     return true;
@@ -522,8 +575,10 @@ int main(int argc, char **argv)
         {"a program gets the same values", aProgramGetsTheSameValues},
         {"effect says what the frames did", effectSaysWhatTheFramesDid},
         {"each failed frame is told and tests put the settings back", eachFailedFrameIsToldAndTestsPutTheSettingsBack},
+        {"a wrong bit in a write is not called verified", aWrongBitInAWriteIsNotCalledVerified},
         {"a stop at any time puts the settings back", aStopAtAnyTimePutsTheSettingsBack},
         {"commands during a job", commandsDuringAJob},
+        {"recover comes back from every state", recoverComesBackFromEveryState},
         {"long driver waits are jobs", longDriverWaitsAreJobs},
         {"a missing chip is told and the console goes on", aMissingChipIsToldAndTheConsoleGoesOn},
         {"a chip that goes away in a test is not called restored", aChipThatGoesAwayInATestIsNotCalledRestored},
