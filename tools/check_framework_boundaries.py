@@ -55,6 +55,10 @@ ARDUINO_ALLOWED = {
     "src/platform/arduino/MAX31865ArduinoBackend.cpp",
 }
 
+# Copied from the shared test kit and guarded by tools/testkit/check_copy.py. Its
+# port has a part for each framework.
+SHARED_COPY = "examples/common/testkit/"
+
 CORE_PUBLIC_HEADERS = {
     "include/MAX31865/MAX31865.h",
     "include/MAX31865/CommandTable.h",
@@ -115,6 +119,8 @@ def main() -> int:
     errors: list[str] = []
     for path in iter_sources():
         rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith(SHARED_COPY):
+            continue
         code = strip_non_code(path.read_text(encoding="utf-8", errors="replace"))
         arduino_allowed = rel in ARDUINO_ALLOWED or rel.startswith("examples/")
 

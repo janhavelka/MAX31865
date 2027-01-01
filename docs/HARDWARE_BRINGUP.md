@@ -90,8 +90,7 @@ power supply, firmware version/commit, compiler environment, temperature
 reference, analyzer traces, raw logs, test result, date, and reviewer. Target
 compilation or a passing host model is not HIL evidence.
 
-The [serial harness](TESTING.md) captures raw,
-JSON and Markdown evidence from example 06. Its default commands only observe
-the device, but example 06 calls `begin()` at startup and can clear latched
-faults before capture. The parser leaves acceptance to a reviewer. The
+Example 06 calls `begin()` at startup, which can clear latched faults before
+the first command. The [serial harness](TESTING.md#serial-hil-evidence-runner)
+does not work with its new console yet, so keep the raw serial log. The
 repository has no accepted board-run evidence.

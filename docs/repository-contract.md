@@ -9,7 +9,9 @@
 - `src/platform/arduino/`: Arduino-only borrowed transport adapter.
 - `examples/01_basic_bringup` through `examples/06_diagnostic_cli`: focused
   Arduino consumers.
-- `examples/common/`: example-only board/status helpers; not installed API.
+- `examples/common/`: example-only board/status helpers and the diagnostic
+  console; not installed API. `testkit/` in it is a copied shared part, and
+  `tools/testkit/check_copy.py` checks that nobody changed the copy.
 - `test/`: native model, protocol, deadline, fault, conversion, API, Arduino
   backend, and consumer-neutral firmware-owner fixture tests.
 - `tools/` and `scripts/`: reproducible validation/version helpers.
@@ -20,8 +22,8 @@
 not be edited directly. Public includes must not depend on repository-relative
 private headers. Package validation requires the source groups and archive to
 match the manifest exactly, rejects unsafe archive member types/paths, and
-builds clean native plus installed Arduino consumers, including the copied
-self-contained diagnostic CLI on ESP32-S2/S3.
+builds clean native plus installed Arduino consumers, including the diagnostic
+console, copied with `examples/common`, on ESP32-S2/S3.
 
 ## Core contract
 
@@ -36,10 +38,12 @@ self-contained diagnostic CLI on ESP32-S2/S3.
 
 ## Example contract
 
-The first five examples share fixed-buffer status formatting and board
-settings. The diagnostic CLI is standalone. Examples use finite timeouts
-passed to the operation or configured at `begin()`, check driver status
-and avoid dynamic `String` processing.
+All examples share the board settings, the first five also fixed-buffer status
+formatting. The diagnostic console has a command for every public function of
+the driver. It is tested on the PC together with driver and device model.
+Examples use finite timeouts passed to the operation or configured at
+`begin()`, check driver status and avoid dynamic `String` processing. None
+waits for a serial monitor without a limit.
 
 ## External owner contract
 

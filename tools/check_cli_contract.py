@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Check the five focused examples and fixed-storage diagnostic CLI."""
+"""Check the five focused examples and the diagnostic console.
+
+The console itself is tested by tools/run_native_cli_tests.py and its copied part
+by tools/testkit/check_copy.py.
+"""
 
 from __future__ import annotations
 
+import configparser
 import pathlib
 import re
 
@@ -41,102 +46,24 @@ EXAMPLE_REQUIREMENTS = {
 }
 
 CLI_FILES = (
-    "DiagnosticConfig.h",
-    "Max31865Cli.cpp",
-    "Max31865Cli.h",
-    "Max31865CliShell.h",
-    "main.cpp",
-    "README.md",
+    CLI / "main.cpp",
+    CLI / "README.md",
+    COMMON / "Max31865Console.cpp",
+    COMMON / "Max31865Console.h",
+    COMMON / "testkit" / "testkit_console.cpp",
+    COMMON / "testkit" / "testkit_console.h",
+    COMMON / "testkit" / "testkit_port.h",
 )
 
-EXPECTED_COMMANDS = {
-    "help",
-    "format",
-    "version",
-    "wiring",
-    "timeout",
-    "telemetry",
-    "state",
-    "health",
-    "counters",
-    "begin",
-    "end",
-    "recover",
-    "probe",
-    "settings",
-    "offline",
-    "bias",
-    "wire",
-    "filter",
-    "start",
-    "trigger",
-    "stop",
-    "ready",
-    "poll",
-    "read",
-    "wait",
-    "one",
-    "stream",
-    "stress",
-    "job",
-    "cancel",
-    "faults",
-    "fault-clear",
-    "fault-auto",
-    "fault-manual",
-    "thresholds",
-    "rtd",
-    "cvd",
-    "reg",
-    "convert",
-}
-
-CLI_REQUIRED_CALLS = (
-    "device->begin(",
-    "device->end(",
-    "device->recover(",
-    "device->probe(",
-    "device->state(",
-    "device->health(",
-    "device->clearLifetimeCounters(",
-    "device->setOfflineThreshold(",
-    "device->readConfiguration(",
-    "device->setBias(",
-    "device->setWireMode(",
-    "device->setFilter(",
-    "device->startContinuous(",
-    "device->triggerSingleConversion(",
-    "device->stop(",
-    "device->dataReady(",
-    "device->poll(",
-    "device->readSample(",
-    "device->readSingle(",
-    "device->readOneShot(",
-    "device->readFaultStatus(",
-    "device->clearFaults(",
-    "device->runAutomaticFaultDetection(",
-    "device->runManualFaultDetection(",
-    "device->setFaultThresholdsRaw(",
-    "device->readFaultThresholdsRaw(",
-    "device->setFaultThresholdsResistance(",
-    "device->readFaultThresholdsResistance(",
-    "device->setFaultThresholdsTemperature(",
-    "device->readFaultThresholdsTemperature(",
-    "device->setRtdConfig(",
-    "device->rtdConfig(",
-    "device->readRegister(",
-    "device->readRegisters(",
-    "device->writeRegister(",
-    "device->writeRegisterVerified(",
-    "device->dumpRegisters(",
-    "device->restoreWritableDefaults(",
-    "device->registerReadbackTest(",
-    "device->codeToResistance(",
-    "device->resistanceToCode(",
-    "device->resistanceToTemperature(",
-    "device->temperatureToResistance(",
-    "device->temperatureToCode(",
-    "device->biasSettleTimeUs(",
+MAIN_REQUIREMENTS = (
+    "MAX31865ArduinoBackend",
+    "SPI.begin(",
+    "max31865ArduinoBackendBind(",
+    "max31865ArduinoConfigureControlPins(",
+    "config.initialDeviceConfig.wireMode = board::WIRE_MODE",
+    "config.initialDeviceConfig.filter = board::FILTER",
+    "console.start(config, wired)",
+    "console.poll()",
 )
 
 FORBIDDEN = (
@@ -146,9 +73,11 @@ FORBIDDEN = (
     r"\bdelete\b",
     r"\b(?:malloc|calloc|realloc|free)\s*\(",
     r"\b(?:xTaskCreate|vTask|QueueHandle_t|SemaphoreHandle_t|portMUX_TYPE)\b",
-    r"#\s*include\s*[<\"](?:freertos|src)/",
     r"\battachInterrupt\s*\(",
 )
+FORBIDDEN_INCLUDE = re.compile(r"#\s*include\s*[<\"](?:freertos|src)/")
+# On the ESP32-S2 it stays false while RTS is off, and a board without a monitor must start too.
+SERIAL_WAIT = re.compile(r"!\s*Serial\b")
 CPP_COMMENT_OR_LITERAL = re.compile(
     r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
     re.DOTALL,
@@ -175,9 +104,39 @@ def one_cpp(directory: pathlib.Path) -> pathlib.Path:
 
 
 def check_forbidden(path: pathlib.Path, text: str) -> None:
-    for pattern in FORBIDDEN:
-        if re.search(pattern, text):
+    code = CPP_COMMENT_OR_LITERAL.sub('""', text)
+    for pattern in (*FORBIDDEN, SERIAL_WAIT.pattern):
+        if re.search(pattern, code):
             fail(f"forbidden pattern {pattern!r} in {path.relative_to(ROOT).as_posix()}")
+    if FORBIDDEN_INCLUDE.search(text):
+        fail(f"forbidden include in {path.relative_to(ROOT).as_posix()}")
+
+
+def public_functions() -> set[str]:
+    """Names of all public functions of the driver class."""
+    header = (ROOT / "include" / "MAX31865" / "MAX31865.h").read_text(encoding="utf-8")
+    body = CPP_COMMENT_OR_LITERAL.sub("", header)
+    body = body[re.search(r"^class MAX31865\b[^;{]*\{", body, re.MULTILINE).end():]
+    public = body[body.index("public:") : body.index("private:")]
+    return set(re.findall(r"\b([a-z]\w*)\s*\(", public))
+
+
+def check_monitor_settings() -> None:
+    """RTS and DTR select reset and boot mode, only the USB port of the ESP32-S2 needs DTR."""
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(ROOT / "platformio.ini", encoding="utf-8")
+    found = {
+        (section, key): config.get(section, key)
+        for section in config.sections()
+        for key in ("monitor_rts", "monitor_dtr")
+        if config.has_option(section, key)
+    }
+    if found != {
+        ("env", "monitor_rts"): "0",
+        ("env", "monitor_dtr"): "0",
+        ("example_s2", "monitor_dtr"): "1",
+    }:
+        fail(f"serial monitor lines differ from the board contract: {found}")
 
 
 def main() -> int:
@@ -209,95 +168,28 @@ def main() -> int:
             if token not in text:
                 fail(f"{path.relative_to(ROOT).as_posix()} is missing {token}")
 
-    for filename in CLI_FILES:
-        require_file(CLI / filename)
-    cli_cpp = (CLI / "Max31865Cli.cpp").read_text(encoding="utf-8", errors="strict")
-    cli_header = (CLI / "Max31865Cli.h").read_text(encoding="utf-8", errors="strict")
-    shell = (CLI / "Max31865CliShell.h").read_text(encoding="utf-8", errors="strict")
-    main_cpp = (CLI / "main.cpp").read_text(encoding="utf-8", errors="strict")
-    diagnostic_config = (CLI / "DiagnosticConfig.h").read_text(
-        encoding="utf-8", errors="strict"
-    )
-    combined = "\n".join(
-        (cli_cpp, cli_header, shell, main_cpp, diagnostic_config)
-    )
-    for path, text in (
-        (CLI / "Max31865Cli.cpp", cli_cpp),
-        (CLI / "Max31865Cli.h", cli_header),
-        (CLI / "Max31865CliShell.h", shell),
-        (CLI / "main.cpp", main_cpp),
-        (CLI / "DiagnosticConfig.h", diagnostic_config),
-    ):
-        check_forbidden(path, text)
+    for path in CLI_FILES:
+        require_file(path)
+    main_cpp = CLI_FILES[0]
+    console_cpp = COMMON / "Max31865Console.cpp"
+    for path in (main_cpp, console_cpp, console_cpp.with_suffix(".h"), *COMMON.glob("*.h")):
+        check_forbidden(path, path.read_text(encoding="utf-8", errors="strict"))
+    if one_cpp(CLI) != main_cpp:
+        fail("the diagnostic example has another main program")
+    text = main_cpp.read_text(encoding="utf-8", errors="strict")
+    for token in MAIN_REQUIREMENTS:
+        if token not in text:
+            fail(f"the diagnostic main program is missing {token}")
 
-    for token in (
-        "MAX31865WireMode WIRE_MODE",
-        "MAX31865Filter FILTER",
-        "diagnostic_config::WIRE_MODE",
-        "diagnostic_config::FILTER",
-        "spi_clock_hz=%lu",
-        "wire=%u",
-        "filter_hz=%u",
-    ):
-        if token not in combined:
-            fail(f"diagnostic configuration/evidence is missing {token}")
-
-    command_block = re.search(
-        r"COMMANDS\s*\[\s*\]\s*=\s*\{(?P<body>.*?)\};",
-        cli_cpp,
-        flags=re.DOTALL,
-    )
-    if command_block is None:
-        fail("Max31865Cli.cpp has no fixed COMMANDS catalog")
-    commands = set(
-        re.findall(r'^\s*\{\s*"([^"]+)"\s*,', command_block.group("body"), re.MULTILINE)
-    )
-    if commands != EXPECTED_COMMANDS:
-        missing = sorted(EXPECTED_COMMANDS - commands)
-        extra = sorted(commands - EXPECTED_COMMANDS)
-        fail(f"CLI command catalog differs; missing={missing}, extra={extra}")
-
-    for call in CLI_REQUIRED_CALLS:
-        if call not in cli_cpp:
-            fail(f"diagnostic CLI does not expose public operation {call}")
-    for token in (
-        "CommandSafety::ConfirmMutation",
-        '"confirm"',
-        "ExecutionKind::CliJob",
-        "REC ",
-        "REC result",
-        "COMMAND_BEGIN",
-        "COMMAND_END",
-        "JOB_BEGIN",
-        "JOB_END",
-        "TransportObserver",
-        "downstream",
-    ):
-        if token not in combined:
-            fail(f"diagnostic CLI is missing contract token {token}")
-    if "void service()" not in cli_cpp:
-        fail("diagnostic CLI has no cooperative service() implementation")
-    if "MAX_BYTES_PER_POLL = 32U" not in shell:
-        fail("bounded serial shell is not limited to 32 bytes per poll")
-    if not re.search(r"char\s+_input\s*\[\s*\d+\s*\]", shell):
-        fail("bounded serial shell has no fixed input buffer")
-    cli_code = CPP_COMMENT_OR_LITERAL.sub("", cli_cpp + cli_header)
-    if re.search(r"\bMAX31865\s+[A-Za-z_]", cli_code):
-        fail("CLI implementation owns a driver instead of borrowing Context::device")
-    if "MAX31865 *device;" not in cli_header:
-        fail("CLI Context does not expose the borrowed driver pointer")
-
-    for token in (
-        "MAX31865ArduinoBackend",
-        "MAX31865 device",
-        "SPI.begin(",
-        "max31865ArduinoBackendBind(",
-        "max31865ArduinoConfigureControlPins(",
-        "observeTransport(",
-        "max31865_cli::service()",
-    ):
-        if token not in main_cpp:
-            fail(f"diagnostic main does not own/wire required integration token {token}")
+    # The table itself is checked by its static_assert and by the native console test.
+    console = CPP_COMMENT_OR_LITERAL.sub("", console_cpp.read_text(encoding="utf-8", errors="strict"))
+    functions = public_functions()
+    if len(functions) < 45:
+        fail(f"only {len(functions)} public functions found in MAX31865.h")
+    for name in sorted(functions):
+        if not re.search(rf"(?:chip\(\)\.|driver\.|MAX31865::){name}\b", console):
+            fail(f"no command of the diagnostic console uses the public function {name}()")
+    check_monitor_settings()
 
     print("CLI contract PASSED")
     return 0

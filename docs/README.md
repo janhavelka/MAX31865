@@ -5,7 +5,7 @@
 - [API overview](api-overview.md)
 - [Architecture and ownership](ARCHITECTURE.md)
 - [Arduino integration](ARDUINO.md)
-- [Arduino diagnostic CLI](CLI.md)
+- [Diagnostic console](CLI.md)
 - [ESP-IDF callback integration](ESP_IDF.md)
 - [Hardware bringup](HARDWARE_BRINGUP.md)
 - [Data-sheet audit](DATASHEET_AUDIT.md)

@@ -1,0 +1,501 @@
+[36m[I][0m library=MAX31865 lib_version=1.0.0
+[36m[I][0m commit=0123456789abcdef0123456789abcdef01234567 clean=yes
+[36m[I][0m framework=pc fw_version=1 target=host board=0a1b2c start_writes=config,thresholds
+[36m[I][0m init: OK (0), detail=0, effect=changed, verified=yes
+> help
+=== MAX31865 CLI Help ===
+[console]
+  help [group|command]             - [cached] List commands or explain one
+  version                          - [cached] Library, commit, framework, board
+  status                           - [cached] Last known state of driver and job
+  result                           - [cached] End of the last command that was not cached
+  cancel                           - [cached] Stop the running job
+  color <on|off>                   - [cached] Colour of the text for people
+  timeout                          - [cached] Limit of one driver call
+  timeout <ms:1..86400000>         - [setting] Set it, a one-shot needs about 80 ms
+  wiring                           - [cached] Pins and SPI clock of this program
+[measure]
+  read                             - [clears] New conversion, or the next result while the chip measures
+  start                            - [setting] Measure all the time, VBIAS on
+  trigger                          - [setting] Start one conversion and do not wait
+  ready                            - [read] Is there a new result?
+  poll                             - [clears] Take the new result, NoData if there is none
+  latest                           - [clears] Read the result registers now, the value may be old
+  stop                             - [setting] End measuring, VBIAS as set with bias
+[chip]
+  init                             - [setting] Write the settings of the start and forget all changes
+  recover                          - [setting] Write the settings of the driver again and compare
+  probe                            - [read] Compare chip and driver, also finds a restart of the chip
+  config                           - [read] Read all settings from the chip
+  settings                         - [cached] Settings and components that the driver uses
+  timing                           - [cached] Conversion and settling times
+  health                           - [cached] Counters and last times of the driver
+  stats reset                      - [cached] Set the counters of health to zero
+  offline <failures:1..255>        - [setting] OFFLINE after so many in a row
+  invalidate                       - [setting] Tell the driver that the chip can have restarted
+  end                              - [setting] Forget the chip without a transfer, use stop before
+[set]
+  bias <on|off>                    - [setting] VBIAS between conversions
+  wire <2|3|4>                     - [setting] Wires of the sensor
+  wire <2|3|4> <50|60>             - [setting] Wires and notch in one write
+  filter <50|60>                   - [setting] Notch in Hz
+  apply <wire:2|3|4> <50|60> <bias:on|off> <low:0..32767> <high:0..32767> - [setting] All at once
+[thresholds]
+  thresholds raw <low:0..32767> <high:0..32767> - [setting] Fault thresholds as codes
+  thresholds ohm <low:0.000..10000.000> <high:0.000..10000.000> - [setting] The same in ohm
+  thresholds c <low:-273.150..2000.000> <high:-273.150..2000.000> - [setting] In degrees C
+[sensor]
+  rtd <rref:350.000..10000.000> <r0:0.001..10000.000> <tau_us:0..409000000> - [setting] Components
+  rtd range <min_c:-273.150..2000.000> <max_c:-273.150..2000.000> - [setting] Lowest, highest C
+  cvd <a:float> <b:float> <c:float> - [setting] Coefficients of the sensor
+[convert]
+  convert code <0..32767>          - [cached] Code to ohm and C
+  convert ohm <0.000..10000.000>   - [cached] Resistance to code and C
+  convert c <-273.150..2000.000>   - [cached] Temperature to ohm and code
+[fault]
+  flags                            - [read] Read the fault status, it stays latched
+  fault-clear                      - [clears] Clear the latch and read it again
+  fault-auto                       - [setting] Automatic fault cycle, RC up to 100 us
+  fault-manual                     - [setting] Fault cycle with the timing for a larger RC
+[reg]
+  reg read <addr:0..7>             - [clears] Read one, 1 and 2 take the result
+  reg read <addr:0..7> <count:1..8> - [clears] Read several
+  reg dump                         - [clears] Read all, takes the result
+  reg write <addr:0..7> <value:0..255> - [setting] Write 0 or 3 to 6
+  reg verify <addr:0..7> <value:0..255> - [setting] Write and show what it holds
+  reg defaults                     - [setting] Write the power-on values, clear the fault latch
+[driver]
+  driver probe                     - [read] As probe, but a difference puts the driver into Fault
+  driver config                    - [read] As config, a difference puts it into Fault
+  driver thresholds <raw|ohm|c>    - [read] The thresholds alone, the same rule
+[tests]
+  stress <count:1..100000>         - [setting] One-shots, one row for 100
+  stream <count:1..100000> <pause_ms:0..60000> - [setting] Measure all the time, one row each
+  selftest                         - [setting] Write a pattern, compare it, put the old value back
+[I] help: OK (0), detail=0, effect=none
+> help measure
+=== MAX31865 CLI Help ===
+[measure]
+  read                             - [clears] New conversion, or the next result while the chip measures
+  start                            - [setting] Measure all the time, VBIAS on
+  trigger                          - [setting] Start one conversion and do not wait
+  ready                            - [read] Is there a new result?
+  poll                             - [clears] Take the new result, NoData if there is none
+  latest                           - [clears] Read the result registers now, the value may be old
+  stop                             - [setting] End measuring, VBIAS as set with bias
+[I] help: OK (0), detail=0, effect=none
+> help thresholds
+=== MAX31865 CLI Help ===
+[thresholds]
+  thresholds raw <low:0..32767> <high:0..32767> - [setting] Fault thresholds as codes
+  thresholds ohm <low:0.000..10000.000> <high:0.000..10000.000> - [setting] The same in ohm
+  thresholds c <low:-273.150..2000.000> <high:-273.150..2000.000> - [setting] In degrees C
+[I] help: OK (0), detail=0, effect=none
+> version
+  library: MAX31865
+  lib_version: 1.0.0
+  commit: 0123456789abcdef0123456789abcdef01234567
+  clean: yes
+  framework: pc
+  fw_version: 1
+  target: host
+  board: 0a1b2c
+  chip: MAX31865
+  start_writes: config,thresholds
+[I] version: OK (0), detail=0, effect=none
+> color off
+[I] color: OK (0), detail=0, effect=none
+> status
+  state: Ready
+  health: READY
+  online: yes
+  settings known: yes
+  last driver call: OK
+  last_detail: 0
+  samples: 0
+  faults: unknown
+  job: none
+[I] status: OK (0), detail=0, effect=none
+> cancel
+[I] cancel: OK (0), detail=0, effect=none, stopped=none
+> timeout
+  timeout_ms: 250
+[I] timeout: OK (0), detail=0, effect=none
+> timeout 200
+[I] timeout: OK (0), detail=0, effect=none
+> wiring
+  sck: 12
+  miso: 13
+  mosi: 11
+  cs: 10
+  drdy: none
+  spi_hz: 1000000
+  spi_max_hz: 5000000
+[I] wiring: OK (0), detail=0, effect=none
+> read
+  sample: 1
+  code: 8192
+  resistance: 100.000 ohm
+  temperature: 0.000 C
+[I] read: OK (0), detail=0, effect=changed
+> result
+  for: 0
+  name: read
+  code: OK
+  detail: 0
+  effect: changed
+  rows: 1
+[I] result: OK (0), detail=0, effect=none
+> trigger
+[I] trigger: OK (0), detail=0, effect=changed, verified=no
+> ready
+  ready: no
+[I] ready: OK (0), detail=0, effect=none
+> read
+  sample: 2
+  code: 8192
+  resistance: 100.000 ohm
+  temperature: 0.000 C
+[I] read: OK (0), detail=0, effect=changed
+> start
+[I] start: OK (0), detail=0, effect=changed, verified=no
+> status
+  state: Converting
+  health: READY
+  online: yes
+  settings known: yes
+  last driver call: OK
+  last_detail: 0
+  samples: 2
+  faults: unknown
+  job: none
+[I] status: OK (0), detail=0, effect=none
+> read
+  sample: 3
+  code: 8192
+  resistance: 100.000 ohm
+  temperature: 0.000 C
+[I] read: OK (0), detail=0, effect=changed
+> latest
+  sample: 4
+  code: 8192
+  resistance: 100.000 ohm
+  temperature: 0.000 C
+[I] latest: OK (0), detail=0, effect=changed
+> stop
+[I] stop: OK (0), detail=0, effect=changed, verified=yes
+> probe
+  identity: none
+  match: yes
+  config: 0x00
+  want_config: 0x00
+  low_code: 0
+  want_low_code: 0
+  high_code: 32767
+  want_high_code: 32767
+[I] probe: OK (0), detail=0, effect=none
+> config
+  config: 0x00
+  bias: off
+  mode: off
+  wire: 2/4
+  filter_hz: 60
+  low code: 0
+  low resistance: 0.000 ohm
+  low temperature: none
+  high code: 32767
+  high resistance: 399.988 ohm
+  high temperature: none
+[I] config: OK (0), detail=0, effect=none
+> settings
+  wire: 4
+  filter_hz: 60
+  bias: off
+  low code: 0
+  low resistance: 0.000 ohm
+  low temperature: none
+  high code: 32767
+  high resistance: 399.988 ohm
+  high temperature: none
+  RREF: 400.000 ohm
+  R0: 100.000 ohm
+  input filter RC: 1000 us
+  lowest temperature: -200.000 C
+  highest temperature: 850.000 C
+  CVD A: 0.003908300
+  CVD B: -0.000000577500
+  CVD C: -0.00000000000418301
+[I] settings: OK (0), detail=0, effect=none
+> timing
+  one-shot or first result: 55 ms
+  later results: 18 ms
+  wait after VBIAS on: 11500 us
+  default limit of init: 250 ms
+[I] timing: OK (0), detail=0, effect=none
+> bias on
+[I] bias: OK (0), detail=0, effect=changed, verified=yes
+> wire 3
+[I] wire: OK (0), detail=0, effect=changed, verified=yes
+> wire 4 50
+[I] wire: OK (0), detail=0, effect=changed, verified=yes
+> filter 60
+[I] filter: OK (0), detail=0, effect=changed, verified=yes
+> thresholds raw 0 32766
+[I] thresholds raw: OK (0), detail=0, effect=changed, verified=yes
+> thresholds ohm 80 140.5
+[I] thresholds ohm: OK (0), detail=0, effect=changed, verified=yes
+> thresholds c -40 125
+[I] thresholds c: OK (0), detail=0, effect=changed, verified=yes
+> driver thresholds raw
+  low_code: 6903
+  high_code: 12120
+  state: Ready
+[I] driver thresholds: OK (0), detail=0, effect=none
+> driver thresholds ohm
+  low resistance: 84.265 ohm
+  high resistance: 147.949 ohm
+  state: Ready
+[I] driver thresholds: OK (0), detail=0, effect=none
+> driver thresholds c
+  low temperature: -40.014 C
+  high temperature: 124.994 C
+  state: Ready
+[I] driver thresholds: OK (0), detail=0, effect=none
+> rtd 430 100 100
+  The thresholds in the chip now mean:
+  low code: 6903
+  low resistance: 90.585 ohm
+  low temperature: -24.003 C
+  high code: 12120
+  high resistance: 159.045 ohm
+  high temperature: 154.609 C
+[I] rtd: OK (0), detail=0, effect=none
+> rtd range -100 400
+  The thresholds in the chip now mean:
+  low code: 6903
+  low resistance: 90.585 ohm
+  low temperature: -24.003 C
+  high code: 12120
+  high resistance: 159.045 ohm
+  high temperature: 154.609 C
+[I] rtd range: OK (0), detail=0, effect=none
+> cvd 3.9083e-3 -5.775e-7 -4.18301e-12
+  The thresholds in the chip now mean:
+  low code: 6903
+  low resistance: 90.585 ohm
+  low temperature: -24.003 C
+  high code: 12120
+  high resistance: 159.045 ohm
+  high temperature: 154.609 C
+[I] cvd: OK (0), detail=0, effect=none
+> settings
+  wire: 4
+  filter_hz: 60
+  bias: on
+  low code: 6903
+  low resistance: 90.585 ohm
+  low temperature: -24.003 C
+  high code: 12120
+  high resistance: 159.045 ohm
+  high temperature: 154.609 C
+  RREF: 430.000 ohm
+  R0: 100.000 ohm
+  input filter RC: 100 us
+  lowest temperature: -100.000 C
+  highest temperature: 400.000 C
+  CVD A: 0.003908300
+  CVD B: -0.000000577500
+  CVD C: -0.00000000000418301
+[I] settings: OK (0), detail=0, effect=none
+> convert code 8192
+  ratio: 0.250000
+  resistance: 107.500 ohm
+  temperature: 19.245 C
+[I] convert code: OK (0), detail=0, effect=none
+> convert ohm 100
+  code: 7620
+  temperature: 0.000 C
+[I] convert ohm: OK (0), detail=0, effect=none
+> convert c 25.5
+  resistance: 109.929 ohm
+  code: 8377
+[I] convert c: OK (0), detail=0, effect=none
+> flags
+  faults: 0x00
+  RTD above the high threshold: no
+  RTD below the low threshold: no
+  REFIN- above 0.85 VBIAS: no
+  REFIN- low, FORCE- open: no
+  RTDIN- low, FORCE- open: no
+  over- or undervoltage: no
+[I] flags: OK (0), detail=0, effect=none
+> fault-clear
+  faults: 0x00
+  RTD above the high threshold: no
+  RTD below the low threshold: no
+  REFIN- above 0.85 VBIAS: no
+  REFIN- low, FORCE- open: no
+  RTDIN- low, FORCE- open: no
+  over- or undervoltage: no
+[I] fault-clear: OK (0), detail=0, effect=changed
+> fault-auto
+  faults: 0x00
+  RTD above the high threshold: no
+  RTD below the low threshold: no
+  REFIN- above 0.85 VBIAS: no
+  REFIN- low, FORCE- open: no
+  RTDIN- low, FORCE- open: no
+  over- or undervoltage: no
+[I] fault-auto: OK (0), detail=0, effect=changed, verified=yes
+> fault-manual
+  faults: 0x00
+  RTD above the high threshold: no
+  RTD below the low threshold: no
+  REFIN- above 0.85 VBIAS: no
+  REFIN- low, FORCE- open: no
+  RTDIN- low, FORCE- open: no
+  over- or undervoltage: no
+[I] fault-manual: OK (0), detail=0, effect=changed, verified=yes
+> reg read 0
+  addr: 0
+  name: CONFIG
+  value: 0x80
+[I] reg read: OK (0), detail=0, effect=none
+> reg read 1 2
+  addr: 1
+  name: RTD_MSB
+  value: 0x40
+  addr: 2
+  name: RTD_LSB
+  value: 0x00
+[I] reg read: OK (0), detail=0, effect=changed
+> reg dump
+  addr: 0
+  name: CONFIG
+  value: 0x80
+  addr: 1
+  name: RTD_MSB
+  value: 0x40
+  addr: 2
+  name: RTD_LSB
+  value: 0x00
+  addr: 3
+  name: HIGH_FAULT_MSB
+  value: 0x5e
+  addr: 4
+  name: HIGH_FAULT_LSB
+  value: 0xb0
+  addr: 5
+  name: LOW_FAULT_MSB
+  value: 0x35
+  addr: 6
+  name: LOW_FAULT_LSB
+  value: 0xee
+  addr: 7
+  name: FAULT_STATUS
+  value: 0x00
+[I] reg dump: OK (0), detail=0, effect=changed
+> reg write 6 0x40
+[I] reg write: OK (0), detail=0, effect=changed, verified=yes
+> reg verify 5 0x20
+  addr: 5
+  name: LOW_FAULT_MSB
+  value: 0x20
+[I] reg verify: OK (0), detail=0, effect=changed, verified=yes
+> driver probe
+  match: yes
+  config: 0x80
+  low_reg: 0x2040
+  high_reg: 0x5eb0
+  faults: 0x00
+  RTD above the high threshold: no
+  RTD below the low threshold: no
+  REFIN- above 0.85 VBIAS: no
+  REFIN- low, FORCE- open: no
+  RTDIN- low, FORCE- open: no
+  over- or undervoltage: no
+  state: Ready
+[I] driver probe: OK (0), detail=0, effect=none
+> driver config
+  config: 0x80
+  wire: 4
+  filter_hz: 60
+  bias: on
+  mode: off
+  one-shot runs: no
+  fault_cycle: 0
+  low code: 4128
+  low resistance: 54.170 ohm
+  low temperature: none
+  high code: 12120
+  high resistance: 159.045 ohm
+  high temperature: 154.609 C
+  state: Ready
+[I] driver config: OK (0), detail=0, effect=none
+> apply 2 60 off 1 32000
+[I] apply: OK (0), detail=0, effect=changed, verified=yes
+> selftest
+  read_back: 0xaa
+[I] selftest: OK (0), detail=0, effect=changed, restored=yes
+> stress 101
+[I] stress: accepted, limit_ms=25200, cancel stops it
+  1: 19.245 to 19.245 C, failed 0 of 100
+  101: 19.245 to 19.245 C, failed 0 of 1
+[I] stress: OK (0), detail=0, effect=changed, restored=yes, ok=101, failed=0
+> stream 2 30
+[I] stream: accepted, limit_ms=5460, cancel stops it
+  sample: 106
+  code: 8192
+  resistance: 107.500 ohm
+  temperature: 19.245 C
+  sample: 107
+  code: 8192
+  resistance: 107.500 ohm
+  temperature: 19.245 C
+[I] stream: OK (0), detail=0, effect=changed, restored=yes, ok=2, failed=0
+> health
+  OFFLINE after failures in a row: 5
+  failures_in_row: 0
+  good_calls: 154
+  failed_calls: 0
+  result frames: 107
+  good_frames: 107
+  failed_frames: 0
+  no_data: 0
+  dropped: 0
+  overruns: 0
+  lock_timeouts: 0
+  lock_errors: 0
+  spi_errors: 0
+  cs_errors: 0
+  gpio_errors: 0
+  drdy_timeouts: 0
+  timeouts: 0
+  faults_seen: 0
+  threshold_faults: 0
+  reference_faults: 0
+  voltage_faults: 0
+  last_ok_ms: 6321
+  last_error_ms: none
+  last_sample_us: 6321766
+[I] health: OK (0), detail=0, effect=none
+> stats reset
+[I] stats reset: OK (0), detail=0, effect=none
+> offline 3
+[I] offline: OK (0), detail=0, effect=none
+> recover
+[I] recover: OK (0), detail=0, effect=changed, verified=yes
+> reg defaults
+[I] reg defaults: OK (0), detail=0, effect=changed, verified=yes
+> invalidate
+[I] invalidate: OK (0), detail=0, effect=none
+> init
+[I] init: OK (0), detail=0, effect=changed, verified=yes
+> start
+[I] start: OK (0), detail=0, effect=changed, verified=no
+> stop
+[I] stop: OK (0), detail=0, effect=changed, verified=yes
+> end
+[I] end: OK (0), detail=0, effect=none
+> init
+[I] init: OK (0), detail=0, effect=changed, verified=yes

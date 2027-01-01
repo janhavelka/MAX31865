@@ -32,6 +32,7 @@ jobs:
           python tools/check_framework_boundaries.py
           python tools/check_deleted_api.py
           python tools/check_cli_contract.py
+          python tools/testkit/check_copy.py
           python tools/check_version_metadata.py
           python tools/check_header_hygiene.py
           python tools/check_firmware_integration_contract.py

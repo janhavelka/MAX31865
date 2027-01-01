@@ -2,8 +2,8 @@
 """Generate or verify the tracked stable Version.h from library.json.
 
 As a PlatformIO ``pre:`` extra script it verifies Version.h. As a ``post:``
-extra script it adds the diagnostic CLI build metadata defines (git commit and
-status, target, framework and build kind) to the project-source environment
+extra script it adds the Git commit and whether the tree was clean, which the
+diagnostic console shows, to the project-source environment
 only, so the framework and libraries keep identical flags and PlatformIO reuses
 their objects. List the script in both phases:
     extra_scripts = pre:scripts/generate_version.py, post:scripts/generate_version.py
@@ -144,10 +144,9 @@ def _post_phase_configured() -> bool:
 def _append_cli_build_metadata(target_env, root: pathlib.Path) -> None:
     if not _is_cli_build():
         return
-    pioenv = str(env.get("PIOENV", ""))
     try:
         commit_result = subprocess.run(
-            ["git", "rev-parse", "--short=12", "HEAD"],
+            ["git", "rev-parse", "HEAD"],
             cwd=root,
             capture_output=True,
             text=True,
@@ -167,23 +166,15 @@ def _append_cli_build_metadata(target_env, root: pathlib.Path) -> None:
             if commit_result.returncode == 0
             else "unknown"
         ) or "unknown"
-        status = (
-            "dirty" if status_result.stdout.strip() else "clean"
+        clean = (
+            "no" if status_result.stdout.strip() else "yes"
         ) if status_result.returncode == 0 else "unknown"
     except Exception:
-        commit, status = "unknown", "unknown"
+        commit, clean = "unknown", "unknown"
     target_env.Append(
         CPPDEFINES=[
             ("MAX31865_CLI_GIT_COMMIT", _cpp_string_literal(commit)),
-            ("MAX31865_CLI_GIT_STATUS", _cpp_string_literal(status)),
-            (
-                "MAX31865_CLI_TARGET",
-                _cpp_string_literal(
-                    "esp32-s2" if pioenv.endswith("_s2") else "esp32-s3"
-                ),
-            ),
-            ("MAX31865_CLI_FRAMEWORK", _cpp_string_literal("arduino")),
-            ("MAX31865_CLI_BUILD_KIND", _cpp_string_literal("diagnostic_cli")),
+            ("MAX31865_CLI_GIT_CLEAN", _cpp_string_literal(clean)),
         ]
     )
 

@@ -26,11 +26,12 @@ PLATFORMIO_PLATFORM = (
     "55.03.311/platform-espressif32.zip"
 )
 PLATFORMIO_ARCHIVE_PREFIX = ""
-INTENDED_ROOT_FILES = {
+INTENDED_FILES = {
     "CHANGELOG.md",
     "CMakeLists.txt",
     "LICENSE",
     "README.md",
+    "examples/README.md",
     "idf_component.yml",
     "library.json",
 }
@@ -469,7 +470,7 @@ def read_manifest() -> tuple[str, ...]:
 
 
 def intended_source_files() -> set[str]:
-    actual = set(INTENDED_ROOT_FILES)
+    actual = set(INTENDED_FILES)
     for relative in INTENDED_DIRECTORIES:
         directory = ROOT / relative
         if not directory.is_dir() or directory.is_symlink():
@@ -843,7 +844,9 @@ def compile_installed_diagnostic_example(
     temporary: pathlib.Path,
 ) -> None:
     project = temporary / "diagnostic_example"
-    shutil.copytree(package / "examples" / "06_diagnostic_cli", project / "src")
+    # The main program includes ../common/, so the two folders stay side by side.
+    for folder in ("06_diagnostic_cli", "common"):
+        shutil.copytree(package / "examples" / folder, project / "src" / folder)
     (project / "lib").mkdir()
     shutil.copytree(package, project / "lib" / "MAX31865")
     (project / "platformio.ini").write_text(

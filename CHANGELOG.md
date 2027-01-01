@@ -20,8 +20,9 @@ publication is explicitly authorized.
 - PT100, PT1000 and custom RTD scaling, bounded Callendar–Van Dusen
   conversion, raw/ohm/temperature thresholds and automatic and manual
   fault detection.
-- Arduino adapter and six ESP32-S2/S3 examples, including a standalone
-  diagnostic CLI with bounded jobs and machine-readable records.
+- Arduino adapter and six ESP32-S2/S3 examples, including a diagnostic console
+  with a command for every public function, bounded jobs and records for a
+  program.
 - Core-only ESP-IDF component and an [SDK polling audit](https://github.com/janhavelka/MAX31865/blob/main/docs/ESP_IDF.md#esp-idf-601-polling-audit)
   documenting why the proposed native adapter remains archived.
 - `invalidateDeviceState()` tells the driver that the chip could have
@@ -43,16 +44,52 @@ publication is explicitly authorized.
   effect of every call on the chip. The data-sheet audit lists every chip
   function with its call. Checks keep both tables complete.
 - Native device model, transport failure injection, public API and
-  integration tests, sanitizer builds, installed-package checks and an
-  offline-tested serial evidence collector.
+  integration tests, sanitizer builds and installed-package checks.
 
 ### Changed
 
 - The application selects pins, wire mode, notch and fitted component values
   and owns scheduling, serialization and recovery policy.
 - Settings reads skip RTD registers. Immediate reads and full dumps can
-  acknowledge DRDY. CLI `wiring` reports startup choices and `settings`
-  reads the configured device.
+  acknowledge DRDY.
+- Example 06 has a new console. It is a copy of a shared part, and its commands
+  are tested on the PC together with driver and device model. Its pins and
+  components are now in `examples/common/BoardConfig.h`, `DiagnosticConfig.h`
+  is gone. The [command list](https://github.com/janhavelka/MAX31865/blob/main/README.md#commands-of-the-diagnostic-console)
+  is made from the program. Scripts for the old console need a change:
+  - A program sends `@<request> <boot> <command> *<crc32>` and gets `@R1`
+    lines. `format` and the `REC`, `COMMAND_BEGIN`, `COMMAND_END`, `JOB_BEGIN`
+    and `JOB_END` lines are gone. `tools/run_max31865_hil.py` does not work with
+    the new console yet.
+  - `read` makes a new conversion, or waits for the next result while the chip
+    measures. `latest` reads the last value again, as `read` did. `read` also
+    replaces `wait` and `one`.
+  - `probe` only says a difference and no longer puts the driver into `Fault`.
+    `driver probe` is the old command. After a restart of the chip `probe` ends
+    with `ProbeMismatch`.
+  - `settings` shows the settings that the driver wants, without a transfer.
+    `config` reads the chip, `driver config` is the old command.
+  - `init` (or `begin`) also works while the driver is started.
+  - No command needs `confirm`, a last word `confirm` is ignored.
+  - `stream <count> <pause>`: `count` is the number of reads, not of good
+    results, and the second number is a pause between them.
+  - `status` replaces `state` and `job`. `health` shows the counters of the
+    driver, `stats reset` replaces `counters clear`. `telemetry` and the own SPI
+    counters of the console are gone.
+  - `rtd <rref> <r0> <tau_us>` and `rtd range <min_c> <max_c>` replace
+    `rtd set`, `settings` replaces `rtd get`, `cvd` replaces `cvd set`. All
+    three show the new values of the thresholds.
+  - `thresholds raw|ohm|c <low> <high>` replaces `thresholds set`, `config` and
+    `driver thresholds` replace `thresholds get`. `convert ohm` and `convert c`
+    replace `convert resistance` and `convert temperature`. `selftest` replaces
+    `reg test`.
+  - `timeout` is the only limit, `recover`, `one` and `wait` take no own one.
+  - `010` is ten, not eight. Only `cvd` takes a number such as `3.9e-3`.
+  - New: `config`, `flags` (alias `faults`), `latest`, `timing`, `invalidate`,
+    `apply`, `wire <wires> <notch>`, `result`, `color` and `selftest`.
+- The examples no longer wait for `Serial`. On the ESP32-S2 it stays false while
+  RTS is off. The examples 01 to 05 wait 2 s before the first line. The monitor
+  settings switch RTS off, and DTR on only for the ESP32-S2.
 - The [Arduino quick start](https://github.com/janhavelka/MAX31865/blob/main/README.md)
   distinguishes register checks from temperature readings. The guides
   explain the examples' 1000 µs filter RC, the driver's 100 µs automatic
@@ -127,7 +164,13 @@ publication is explicitly authorized.
 - The timing check now catches a missing callback even when the other
   expected timing calls are still present in the same file.
 - All six Arduino examples check SPI startup before binding. If it fails,
-  the diagnostic CLI remains available for local inspection.
+  the diagnostic console remains available for local inspection.
+- The console runs nothing if a line has a zero byte, a wrong character or a
+  word too many. A zero byte ended the line, and the part before it ran.
+- Output that the USB port did not take is marked, and `result` repeats the end
+  of the last command. Before, nobody could see that lines were missing.
+- A record never starts behind an open prompt. Command numbers no longer stop
+  at 4294967295, and a job ends after 24 h at the latest.
 - The ESP32-S2/S3 adapter registers CS before preloading it high and
   completes a partial scheduler tick when a settling sleep returns early.
   Split waits recheck the operation deadline before the remaining delay.

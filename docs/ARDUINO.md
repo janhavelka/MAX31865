@@ -106,9 +106,8 @@ mode, 50/60 Hz notch choice, measured RREF, RTD R0, and fitted filter RC. Review
 all values for the actual board. It is not installed configuration and must not
 become library policy.
 
-The library defaults to 100 µs RC. Both example configuration headers
-use 1000 µs, which requires the manual fault cycle. Set the RC from the
-actual circuit before measuring.
+The library defaults to 100 µs RC. This header uses 1000 µs, which requires
+the manual fault cycle. Set the RC from the actual circuit before measuring.
 
 The first five examples demonstrate focused lifecycle, continuous, one-shot,
 fault, and RTD-configuration workflows. They create no task and use no dynamic

@@ -95,8 +95,9 @@ examples/
   03_one_shot/
   04_fault_diagnostics/
   05_rtd_configuration/
-  06_diagnostic_cli/       Self-contained diagnostic console
-  common/                  Example-only helpers for examples 01-05
+  06_diagnostic_cli/       Main program of the diagnostic console
+  common/                  Example-only helpers and the console
+    testkit/               Copied shared part, never edit it here
 test/                      Native model and strict host tests
 tools/                     Static, package, and native validation gates
 CMakeLists.txt             Core-only ESP-IDF component registration

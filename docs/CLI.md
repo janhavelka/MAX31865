@@ -1,195 +1,175 @@
-# Standalone diagnostic CLI
+# Diagnostic console
 
-`examples/06_diagnostic_cli` is an application-owned Arduino bringup and
-diagnostic tool. It owns the shared `SPI` instance, backend, driver, begin
-configuration, and transport observer, then passes borrowed pointers into a
-fixed-storage command engine. It creates no task, mutex, queue, dynamic command
-object, or hidden recovery policy.
+`examples/06_diagnostic_cli` tests one MAX31865 from a serial monitor or a
+script on Arduino. Every public function of the driver has a command. The [list of the commands](https://github.com/janhavelka/MAX31865/blob/main/README.md#commands-of-the-diagnostic-console)
+is made from the program, and `help <command>` explains one.
 
-Build and upload `ex_diagnostic_s2` or `ex_diagnostic_s3`, connect at 115200
-baud, and enter `help`. Review
-`examples/06_diagnostic_cli/DiagnosticConfig.h` before flashing; its pins,
-physical wire mode, notch filter, RREF, RTD R0, and input RC are example values.
-Example 06 is self-contained and does not include files from `examples/common`.
+- `examples/common/Max31865Console.cpp`: the commands. It has no Arduino code,
+  the same source runs in the PC test.
+- `examples/06_diagnostic_cli/main.cpp`: SPI and serial port.
+- `examples/common/BoardConfig.h`: pins, wire mode, notch, RREF, R0 and input
+  filter RC. Check all values before you flash the program.
+- `examples/common/testkit/`: the console itself, a copy of a shared part. Do
+  not edit it, `tools/testkit/check_copy.py` compares it.
 
-## Input and safety contract
+## Start
 
-The serial shell stores at most 191 characters, consumes at most 32 received
-bytes per Arduino `loop()` pass, accepts at most 12 whitespace-separated tokens,
-and discards an overlong line as one error. The command parser performs its own
-bounded 192-byte scan and rejects non-printable input (horizontal tab is the
-only accepted control character). Parser errors still emit a correlated command
-boundary. It uses fixed arrays, not Arduino `String`. `service()` advances at
-most one due cooperative job step per loop.
+Build `ex_diagnostic_s3` or `ex_diagnostic_s2` and open the monitor at 115200
+baud. A line ends with LF. The program does not wait for a monitor.
 
-The catalog marks commands that require the exact final token `confirm`.
-These include device configuration changes, acquisition and job control,
-register writes, fault cycles and counter resets. Missing or misplaced
-confirmation rejects the command before the operation.
+The start writes CONFIG and both thresholds and clears latched faults. Its
+answer is the first `init` line, and `version` shows it as `start_writes`. If
+the setup of SPI or pins failed, `init` says so and the commands without a
+transfer still work.
 
-Some commands have side effects without confirmation. `format` and `timeout`
-change CLI settings. Reading RTD data can acknowledge DRDY. Both `poll` and
-`wait` restore idle CONFIG when they consume a one-shot. Commands use finite
-driver deadlines and never retry or invoke `recover()` implicitly.
+```console
+> version
+> status
+> probe
+> read
+```
 
-If SPI or control-pin setup fails, the CLI reports the failure and remains
-available for local inspection. It skips device initialization. After
-successful transport setup, the CLI attempts `begin()` once at
-startup. This can write the configured image and clear latched faults before
-the first command. A later `begin confirm` uses the startup settings and
-current CLI timeout. Changes made with commands such as `wire` and `filter`
-do not survive `end confirm` followed by `begin confirm`.
+## Answers
 
-Use `stop confirm` and check its result before `end confirm` if acquisition
-is active. The latter only releases local state and cannot switch off a
-running converter. The example's 1000 µs RC requires `fault-manual confirm`.
-Only use `fault-auto confirm` with a fitted and configured RC of at most 100 µs.
+Each command ends with one line, for example:
 
-## Command catalog
+```text
+[I] thresholds c: OK (0), detail=0, effect=changed, verified=yes
+[E] wire: SpiTransferFailed (11), detail=0, effect=unknown, verified=no
+```
 
-| Command | Arguments | Purpose |
-| --- | --- | --- |
-| `help` | `[command]` | Print the complete catalog or one command contract. |
-| `format` | `human\|machine` | Select interactive text/prompt or stable `REC` records. |
-| `version` | | Print library/git/target/framework/build identity and the hardware-evidence disclaimer. |
-| `wiring` | | Print application pins, SPI clock and limit, and startup wire mode and notch. Use `settings` for current values. |
-| `timeout` | `[milliseconds]` | Print or set the bounded default used by later CLI operations. |
-| `telemetry` | | Print uptime and valid/optional free-heap telemetry. |
-| `state` | | Print lifecycle and cooperative-job state. |
-| `health` | | Print passive health, counters, validity, and last status. |
-| `counters` | `show` or `clear confirm` | Print accounting; clearing is rejected while a job is active. |
-| `begin` | `confirm` | Initialize from the stored complete begin configuration. |
-| `end` | `confirm` | Perform zero-I/O unbind/local reset. |
-| `recover` | `[timeout_ms] confirm` | Reapply and verify the desired image. |
-| `probe` | | Compare registers with the desired image. A mismatch enters Fault while preserving counters and last-operation status. |
-| `settings` | | Read typed CONFIG and threshold settings. |
-| `offline` | `threshold confirm` | Set the passive-health failure-streak threshold, 1..255. |
-| `bias` | `on\|off confirm` | Set desired idle VBIAS. |
-| `wire` | `2\|3\|4 confirm` | Set the desired lead-compensation mode. |
-| `filter` | `50\|60 confirm` | Set the notch filter. |
-| `rtd` | `get` or `set rref r0 tau_us min_c max_c confirm` | Read/change local scaling, RC timing, and CVD domain. |
-| `cvd` | `set a b c confirm` | Replace local CVD coefficients. |
-| `start` | `confirm` | Start continuous conversion after bounded settling. |
-| `trigger` | `confirm` | Arm one split one-shot conversion. |
-| `stop` | `confirm` | Stop conversion/job and restore desired idle VBIAS. |
-| `ready` | | Check DRDY or elapsed maximum exactly once. |
-| `poll` | | Consume one fresh armed result or return `NoData`. |
-| `read` | | Read buffered RTD data without checking freshness. Rejected during an armed one-shot. |
-| `wait` | `[timeout_ms]` | Wait for and consume an already armed result. |
-| `one` | `[timeout_ms] confirm` | Run one complete bounded one-shot. |
-| `stream` | `count interval_ms confirm` | Cooperative continuous job targeting 1..100000 successful samples; interval 1..60000 ms. |
-| `stress` | `count confirm` | Cooperative bounded one-shot job from Ready; count 1..100000. |
-| `job` | | Print job kind, progress, outcomes, and elapsed time. |
-| `cancel` | `confirm` | Cancel the active job and run bounded stop cleanup. |
-| `faults` | | Read and decode latched fault status. |
-| `fault-clear` | `confirm` | Request a latch clear in Ready. |
-| `fault-auto` | `confirm` | Run a fresh automatic cycle; rejected when RC > 100 us. |
-| `fault-manual` | `confirm` | Run the fully timed two-step manual fault cycle. |
-| `thresholds` | `get raw\|ohms\|c` or `set raw\|ohms\|c low high confirm` | Read or set low and high thresholds. Verify equality behavior on hardware. |
-| `reg` | `read addr [length]`, `dump`, `write addr value confirm`, `verify addr value confirm`, `test confirm`, or `defaults confirm` | Validated register diagnostics. Reads and `dump` work in `Ready` and `Fault`, everything else only in `Ready`. An explicit span is bounded within 00h..07h. |
-| `convert` | `code n`, `resistance ohms`, or `temperature c` | Run local status-returning conversion helpers. |
+| Word | Meaning |
+| --- | --- |
+| Name and number | `MAX31865Error` of the driver call. Names in capital letters with `(-)` come from the console, for example `BUSY` or `BAD_ARGUMENT`. |
+| `effect` | `none`: nothing changed. `changed`: a frame changed the chip. `unknown`: a write frame failed, and nobody knows if the chip took it. |
+| `verified` | `yes` if the registers were read back equal. `start` and `trigger` compare nothing. |
+| `restored` | At the end of a test: `yes` if the settings in the chip are again those of the driver. |
 
-Integer input accepts the command parser's C-style base notation where
-applicable, so a register address/value may be entered as decimal or `0x...`.
-Floating input must be finite. Timeouts are 1..`INT32_MAX` milliseconds.
+Reading 01h or 02h sets DRDY high, so `read`, `poll`, `latest`, `reg read` and
+`reg dump` report `changed` too.
 
-## Cooperative jobs
+`help` shows the class of each command: `cached` sends nothing to the chip,
+`read` changes nothing, `clears` takes a result or clears flags, `setting`
+changes the chip or the driver. No command asks for `confirm`: the chip has no
+memory that keeps a value without power and switches nothing outside. `start`,
+`trigger`, `bias on`, the tests and the fault cycles let the measuring current
+of the chip flow through the sensor, as each measurement does.
 
-`stream` performs `startContinuous()` once, then each due service step calls
-`poll()`. Its target counts successful samples, not polls. `NoData` is counted
-separately and is not treated as a transport failure. A deterministic attempt
-ceiling prevents a stuck DRDY or repeated error from leaving a finite stream
-job active forever. The ceiling is
-`1 + ceil((single_ms + elapsed_guard_ms) / interval_ms) + (count - 1) *
-(1 + ceil(continuous_ms / interval_ms))`; reaching it before the sample target
-ends the job with `reason=attempt_limit`. `elapsed_guard_ms` is 1 when DRDY is
-absent (covering the millisecond clock-quantization guard) and 0 when wired
-DRDY provides the completion proof. For example, with the 60 Hz notch,
-no DRDY, a 1 ms interval and immediate first service, the limit for
-three samples is 95. With negligible callback time, the extra attempt
-per later sample covers the guard and results arrive at 56, 75 and 94 ms.
-The guard starts after the read. A transfer that crosses a millisecond
-boundary can therefore exhaust this tight attempt budget.
+`timeout` is the limit of one driver call. The console never repeats a call and
+never calls `recover` by itself, except at the end of a test that failed.
 
-`stress` validates Ready before creating the job and runs at most one
-`readOneShot()` per service step. Both jobs track attempts, successes,
-failures, no-data responses, the attempt limit and the first failure status.
-Completion, `cancel confirm` or `stop confirm` runs bounded cleanup whenever
-the job owns continuous conversion or left the driver outside Ready
-(including an armed timed-out stress one-shot).
+## Measuring
 
-While a job is active, the command table permits only explicitly marked
-inspection/control commands. Other device/configuration commands are rejected
-with guidance to use `job` or `cancel confirm`. In particular, `poll` is gated
-so an operator cannot consume a stream sample outside the job accounting. The
-CLI is cooperative, but the application still must choose an interval
-compatible with conversion time and serial-output load.
+`read` makes a new conversion. While the chip measures, it waits for the next
+result. `latest` reads the result registers at once, the value may be old.
+`poll` takes a result only if it is new, and `ready` only asks.
 
-Each job records the current `timeout` in the `operation_timeout_ms` field of
-`JOB_BEGIN`. Each acquisition uses that budget. If cleanup calls `stop()`,
-its budget is the larger of that value and `singleConversionTimeMs() + 2` ms.
-Later `timeout` commands affect only future commands and jobs.
+```console
+> trigger
+> ready
+> read
+> start
+> read
+> stop
+```
 
-Stress/stream results are diagnostic observations, not proof of analog
-accuracy, long-term reliability, or machine safety.
+`end` sends nothing, so use `stop` before it. The example has an input filter
+of 1000 µs and needs `fault-manual`. `fault-auto` is only for an RC up to
+100 µs. A decoded fault is a statement of the chip, see the limits in the
+[hardware guide](HARDWARE_BRINGUP.md).
 
-## Machine records
+## Settings
 
-Every parsed nonempty command is enclosed by newline-delimited
-`COMMAND_BEGIN id=... command=...` and `COMMAND_END id=...` records, in human
-and machine modes. The matching end record carries terminal success, numeric
-and named status, detail, and elapsed milliseconds. Parsing/confirmation/job
-gate rejections also close the boundary, so a host can correlate completion
-without waiting for a prompt.
+`settings` shows what the driver wants, `config` reads what the chip holds.
+A setting stays until `init`, which writes the settings of the start again.
 
-`format machine` disables the prompt and selects `REC` records immediately.
-`format human` switches back before reporting its own result. In machine
-mode, match the single `REC result` for a command by its `id`. That record
-includes the operation, numeric and named status, and `detail`. Commands
-that only print cached data also emit a result.
+The thresholds are codes in the chip. New components give the same codes
+another meaning, so `rtd`, `rtd range` and `cvd` show the new values. Set the
+thresholds again if they are no longer right.
 
-A job uses its originating command ID for later failures. During `cancel`
-or `stop`, a `job_first_failure` or `job_cleanup` result can appear inside
-the new command boundary with the original ID. Keep these records separate
-from the result of the command that ended the job.
+```console
+> settings
+> config
+> wire 3 50
+> thresholds c -40 125
+> rtd 402.5 100 1000
+> thresholds c -40 125
+```
 
-Use `command_id` on `JOB_BEGIN` and `JOB_END` to correlate a job with the
-command that started it. Job-step results use that command's `id`. Payloads
-such as `REC sample` and `REC job_end` do not carry their own command ID.
-Associate them with the active job and use `job` to query progress.
-Hosts must treat unknown fields/record kinds as forward-compatible additions
-and must still impose their own command and overall deadlines.
+`reg write` and `reg verify` write to registers 0 and 3 to 6. For CONFIG they
+refuse the bits that start a conversion or a fault cycle, `start`, `trigger`,
+`fault-auto` and `fault-manual` do that. `reg defaults` writes FFFEh to the
+high threshold, its last bit has no function.
 
-The repository's bounded host parser is `tools/run_max31865_hil.py`; its
-offline contract tests are `tools/test_run_max31865_hil_parser.py`. The runner
-sends ordinary CLI commands directly and correlates the exact command/job IDs.
-Its default commands only observe the device after CLI startup. Conversion,
-fault-cycle, stress, stream and DRDY-acknowledging dump commands require
-explicit flags. All evidence awaits human review. See
-[Testing](TESTING.md) for capture commands and acceptance criteria.
+## Restart of the chip
 
-Human and machine output expose explicit status; neither mode converts a failed
-sample into valid temperature data. ANSI coloring is not required by the
-machine contract.
+The driver does not notice a restart of the chip in `Ready`. The next
+conversions then run with the power-on thresholds, see the
+[limitations](KNOWN_LIMITATIONS.md). `probe` finds it: it compares the
+registers with the settings of the driver and says `match: no`. It does not
+change the driver. `recover` writes the settings again.
 
-## Diagnostic side effects
+```console
+> probe
+> recover
+```
 
-`reg read addr [length]` emits one named register record per returned byte. Any
-successful single or span read containing RTD register 01h or 02h emits an
-explicit warning because that read acknowledges DRDY high. `reg dump` reads the
-same RTD registers and emits its own acknowledgement warning.
-`reg test confirm` writes the low threshold LSB and attempts to restore and
-verify the desired image. Raw CONFIG writes reject automatic conversion (D6)
-and command bits D5 and D3:D1. Use the sampling and fault commands for these.
+After a restart during `start` use `recover`, not `stop`: `stop` compares the
+settings and ends with `ProbeMismatch`. If you switched the supply yourself,
+`invalidate` tells it to the driver, then use `recover`.
 
-`reg defaults confirm` restores the defined writable power-on fields and
-requests a latch clear. It does not reset the chip. The driver writes FFFEh
-for the high threshold. This matches the defined bits of the FFFFh power-on
-value because verification ignores D0 (Rev. 3, Tables 1 and 6). A persistent
-voltage fault can immediately reassert D2 (p. 14). Run `faults` after `reg defaults confirm`
-or `fault-clear confirm` to check the latch.
+`driver probe`, `driver config` and `driver thresholds` are the calls of the
+driver with the same purpose. A difference puts the driver into `Fault`.
 
-Fault-cycle and cable-fault limitations in
-[the hardware guide](HARDWARE_BRINGUP.md) remain applicable to CLI
-results. A decoded fault is evidence from the device, not a complete system
-safety diagnosis.
+A chip that is measuring refuses register reads with `Busy`. Use `stop` before
+`config`, `probe` and `reg read`.
+
+## Tests
+
+```console
+> selftest
+> stress 100
+> stream 10 100
+```
+
+- `selftest` writes a pattern to a threshold register and compares it.
+- `stress` makes one-shots and shows the lowest and highest temperature of
+  each 100.
+- `stream` measures all the time and shows each result. The second number is a
+  pause between two reads in ms.
+
+A test starts only if the chip holds the settings of the driver. At its end,
+also after an error or `cancel`, it stops the chip, compares the settings and
+says `restored`.
+
+A command that takes longer than about 100 ms is a job. It says `accepted` with
+its time limit. During a job only `cached` commands run, the others end with
+`BUSY`. `status` names the job and `cancel` stops it. With a large input filter
+the driver itself waits long for VBIAS. A `cancel` counts when that call has
+returned.
+
+The results are observations, no proof of accuracy, reliability or safety.
+
+## For a program
+
+A line that starts with `@` gets only records:
+
+```text
+@<request> <boot> <command> *<crc32>
+@1 - version *45b7ed8c
+@2 5c1f09ae read *a29e355b
+@R1 boot=5c1f09ae seq=2 req=2 type=row cmd=read index=0 sample=1 code=8192 res_mohm=100000 temp_mc=0 *20c45211
+@R1 boot=5c1f09ae seq=3 req=2 type=done cmd=read code=OK detail=0 effect=changed rows=1 *a4b9d3ff
+```
+
+- `<request>` is a number that must grow. `<boot>` is a number that is new after
+  each start of the board. The first request is `version` with `-`, its answer
+  has the boot number.
+- `<crc32>` has 8 hex digits and covers the line before the space and the star,
+  with the `@`.
+- Values are whole numbers in the unit of their key: `res_mohm`, `temp_mc`.
+- `done` is the end of the command. After lost output `result` repeats the last
+  end that was not `cached`.
+
+`tools/run_max31865_hil.py` still speaks the format of the old console and does
+not work with this one. See [Testing](TESTING.md#serial-hil-evidence-runner).

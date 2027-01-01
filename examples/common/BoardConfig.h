@@ -16,7 +16,7 @@ static constexpr int32_t PIN_CS = 10;
 static constexpr int32_t PIN_DRDY = MAX31865_PIN_UNUSED;
 
 static constexpr uint32_t SERIAL_BAUD = 115200U;
-static constexpr uint32_t SERIAL_WAIT_MS = 3000U;
+static constexpr uint32_t SERIAL_WAIT_MS = 2000U;
 static constexpr uint32_t SPI_CLOCK_HZ = 1000000U;
 static constexpr uint32_t OPERATION_TIMEOUT_MS = 250U;
 
@@ -51,11 +51,8 @@ inline bool beginSpi(SPIClass &spi, const MAX31865Pins &wiring)
 inline void beginSerial()
 {
     Serial.begin(SERIAL_BAUD);
-    const uint32_t startedMs = millis();
-    while (!Serial &&
-           static_cast<uint32_t>(millis() - startedMs) < SERIAL_WAIT_MS)
-    {
-        delay(10U);
-    }
+    // Time for a monitor to open the USB port. `Serial` itself does not tell:
+    // on the ESP32-S2 it stays false while RTS is off.
+    delay(SERIAL_WAIT_MS);
 }
 } // namespace board

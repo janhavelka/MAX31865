@@ -14,6 +14,7 @@ python tools/check_core_timing_guard.py
 python tools/check_framework_boundaries.py
 python tools/check_deleted_api.py
 python tools/check_cli_contract.py
+python tools/testkit/check_copy.py
 python tools/check_version_metadata.py
 python tools/check_header_hygiene.py
 python tools/check_firmware_integration_contract.py
@@ -32,6 +33,14 @@ deadlines, DRDY/elapsed readiness, conversion math, threshold encoding, fault
 cycles, public API contracts, and health accounting. Sanitizers are additional
 host evidence, not target/HIL evidence.
 
+`python tools/run_native_cli_tests.py` runs the shipped console of example 06
+with driver and device model. It lets every frame of every command fail once,
+stops each job at every step, and restarts or removes the chip. It also compares
+`test/console_transcript.txt` and the command list in `README.md`, and the
+console must accept every command line in the documents. After a wanted change
+run it with `--update` and check the difference. `check_cli_contract.py` fails
+if a public function of the driver has no command.
+
 `python tools/run_firmware_owner_fixture.py` compiles a consumer-neutral owner
 around the real core and independent device model. Its
 `FIRMWARE_OWNER_CALL_BUDGET_MS` is 20 ms, with a separate native scheduler
@@ -46,8 +55,9 @@ evidence.
 checks the selected source files and generated archive against this list
 and rejects unsafe archive entries before extraction. It runs a native
 begin/configure/read/probe/end consumer with a simulated device and compiles
-both an Arduino consumer and a copy of the installed `06_diagnostic_cli`
-example for ESP32-S2 and ESP32-S3 without repository-only include paths.
+both an Arduino consumer and a copy of the installed `06_diagnostic_cli` and
+`common` example folders for ESP32-S2 and ESP32-S3 without repository-only
+include paths.
 
 The optional ESP-IDF polling probe compiles selected SDK functions on the
 host using simulated ESP32-S2 and ESP32-S3 registers. The audit records the
@@ -88,6 +98,10 @@ Retain raw evidence and review it independently before claiming hardware
 validation or release readiness.
 
 ## Serial HIL evidence runner
+
+> This runner speaks the format of the old console. The live commands below do
+> not work with the present example 06 until a new runner replaces it. Only the
+> offline test and the dry run still work.
 
 `tools/run_max31865_hil.py` drives the machine format of example 06 through
 the documented `COMMAND_BEGIN`/`COMMAND_END` and `JOB_BEGIN`/`JOB_END`
